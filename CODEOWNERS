@@ -2,3 +2,13 @@
 /.gitlab-ci.yml @root
 /Makefile @root
 /scripts/check_critical_files.sh @root
+/Dockerfile @root
+/docker-compose.yml @root
+/docker-compose.dev.yml @root
+/.dockerignore @root
+/setup.cfg @root
+/requirements*.txt @root
+/requirements*.lock @root
+/scripts/ @root
+/.flake8 @root
+/pytest.ini @root

@@ -347,11 +347,13 @@ def check_backup_restore():
 
 
 def main():
+    """Run the container-environment checks against the configured endpoint."""
     print("=== Контейнерная проверка StudentTrack ===")
     os.environ["COMPOSE_PROJECT_NAME"] = f"studenttrack-check-{uuid.uuid4().hex[:10]}"
-    with socket.socket() as port_socket:
-        port_socket.bind(("127.0.0.1", 0))
-        os.environ["NGINX_PORT"] = str(port_socket.getsockname()[1])
+    if not os.environ.get("NGINX_PORT"):
+        with socket.socket() as port_socket:
+            port_socket.bind(("127.0.0.1", 0))
+            os.environ["NGINX_PORT"] = str(port_socket.getsockname()[1])
     global BASE_URL
     check_host = os.environ.get("CHECK_HOST", "127.0.0.1")
     BASE_URL = f"http://{check_host}:{os.environ['NGINX_PORT']}"

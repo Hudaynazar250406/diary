@@ -385,6 +385,39 @@ flask --app run create-admin <username> <email>
 flask --app run set-role <username> <role>
 ```
 
+## Continuous Delivery и проверка релиза
+
+Pipeline публикует два immutable-образа: приложение и Nginx. На целевом pre-production-сервере используется только `deploy/docker-compose.deploy.yml`: в нём нет `build`, поэтому сервер получает образы через `docker compose pull` и не пересобирает их.
+
+Публикация и развёртывание разделены:
+
+1. `publish` запускается только для `main` или тега `release-*` после тестов, security-проверок и image scan.
+2. `deploy_preproduction` запускается вручную, использует отдельную SSH-учётную запись и `resource_group`, исключающую два конкурирующих deploy.
+3. `verify_preproduction` проверяет `/health`, `/version` и пользовательский сценарий открытия `/register`. Ошибка любой проверки делает job и pipeline неуспешными.
+4. `rollback_preproduction` запускается вручную с защищённой переменной `ROLLBACK_TAG`; сервер снова делает только pull и выполняет те же smoke-проверки.
+
+### Версия релиза
+
+```bash
+curl http://localhost:8080/version
+# {"status":"ok","version":"release-2026-01"}
+```
+
+`APP_VERSION` передаётся в контейнер из окружения сервера, а не встраивается в образ. Фактический tag образа (`IMAGE_TAG`) и отображаемая версия должны совпадать в deploy job.
+
+### Переменные GitLab
+
+В protected/masked variables задаются `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_PATH`, `DEPLOY_SSH_PRIVATE_KEY`, `DEPLOY_KNOWN_HOSTS`, `DEPLOY_ENV_FILE` и `PREPRODUCTION_URL`. Registry-переменные предоставляются GitLab: `CI_REGISTRY`, `CI_REGISTRY_IMAGE`, `CI_REGISTRY_USER`, `CI_REGISTRY_PASSWORD`.
+
+На сервере один раз создаётся `deploy/.env.deploy` по шаблону `deploy/.env.deploy.example`; в нём хранятся PostgreSQL-параметры и `SECRET_KEY`. Файл не добавляется в Git.
+
+Локальная демонстрация rollback:
+
+```bash
+DEPLOY_ENV_FILE=deploy/.env.deploy ROLLBACK_TAG=release-2026-01 scripts/rollback.sh
+```
+
+Для демонстрации неудачного выпуска укажите неверный `PREPRODUCTION_URL`, остановите один из обязательных сервисов или задайте неверный `EXPECTED_VERSION`: `verify_preproduction` завершится с ошибкой, а предыдущая версия останется доступной для ручного rollback.
 ## Проверка работоспособности
 
 ```text

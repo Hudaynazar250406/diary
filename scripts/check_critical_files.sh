@@ -1,14 +1,53 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-critical_files=(Makefile Dockerfile docker-compose.yml .dockerignore setup.cfg)
+critical_files=(
+  Makefile
+  Dockerfile
+  docker-compose.yml
+  .dockerignore
+  setup.cfg
+  .gitlab-ci.yml
+  CODEOWNERS
+)
 for file in "${critical_files[@]}"; do
   test -f "$file" || { echo "Missing critical file: $file" >&2; exit 1; }
 done
+
+ci_file=.gitlab-ci.yml
+for required in \
+  'DOCKER_HOST: tcp://docker:2375' \
+  'services:' \
+  'name: local/dind:28' \
+  'gitleaks:' \
+  'pip-audit:' \
+  'trivy-fs:' \
+  'trivy-image:' \
+  'CI_REGISTRY_IMAGE'; do
+  grep -Fq "$required" "$ci_file" || {
+    echo "Missing CI guard: $required" >&2
+    exit 1
+  }
+done
+
+if grep -Eq 'docker\.sock|DOCKER_HOST: unix://' "$ci_file"; then
+  echo "Host Docker socket is forbidden in CI" >&2
+  exit 1
+fi
+
+if ! grep -Fq 'needs:' "$ci_file" || ! grep -Fq 'docker push' "$ci_file"; then
+  echo "CI dependency or publish guard is missing" >&2
+  exit 1
+fi
 
 if git ls-files --error-unmatch .env >/dev/null 2>&1; then
   echo ".env must not be tracked" >&2
   exit 1
 fi
 
-echo "Critical files and secret boundary checks passed."
+if git grep -nE "(SECRET_KEY|PASSWORD|TOKEN|API_KEY)[[:space:]]*=[[:space:]]*['\"][^$'\"][^'\"]{15,}['\"]" -- ':!*.lock' ':!requirements*.txt' ':!scripts/check_critical_files.sh' ':!.env.example' >/dev/null; then
+  echo "Possible hard-coded secret detected" >&2
+  exit 1
+fi
+
+echo "Critical files and CI DinD guard checks passed."

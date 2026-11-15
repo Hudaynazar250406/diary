@@ -75,8 +75,29 @@ git push gitlab chore/local-gitlab-ci
 7. build;
 8. publish.
 
-`publish` запускается только для push в `main`. На feature-ветках образ не публикуется.
+Все jobs-проверки запускаются через Docker-in-Docker: job-контейнер подключается к
+собственному `local/dind:28` daemon через `DOCKER_HOST`, без host Docker socket.
+Runner `lab5-python` должен использовать Docker executor с `privileged = true`.
+Специализированные анализаторы Gitleaks и Trivy запускаются как отдельные
+контейнеры внутри этого DinD daemon.
 
+`publish` запускается только для push в `main` и зависит от успешных обязательных
+проверок, сборки и image scan. На feature-ветках образ не публикуется.
+
+Для runner должны быть доступны образы `local/dind:28` и `local/dind-cli:28`.
+Переменные `TEST_DB_PASSWORD`, `CI_REGISTRY_PASSWORD`, `CI_REGISTRY_USER` и
+прочие секреты задаются в GitLab как protected/masked variables; в репозитории
+секреты не хранятся.
+
+Перед публикацией можно продемонстрировать защиту pipeline:
+
+- сломать тест или миграцию — downstream jobs и `publish` не запускаются;
+- добавить тестовый секрет — `gitleaks` завершает pipeline с ошибкой;
+- создать дефект образа — `trivy-image` блокирует `publish`;
+- изменить критический файл — GitLab требует review владельца из `CODEOWNERS`.
+
+Проверка `config-guard` дополнительно проверяет наличие критических файлов,
+DinD-инварианты и отсутствие host Docker socket в CI-конфигурации.
 В GitLab откройте проект → **Build → Pipelines**, чтобы посмотреть pipeline,
 логи jobs и artifacts. Для CI-файла доступны отчёты JUnit, Cobertura и SARIF.
 

@@ -29,4 +29,5 @@ class Config:
     SESSION_COOKIE_SAMESITE = "Lax"
 
     APP_PORT = int(os.getenv("APP_PORT", 5000))
+    APP_VERSION = os.getenv("APP_VERSION", "dev")
     DEBUG = os.getenv("FLASK_ENV", "development") == "development"

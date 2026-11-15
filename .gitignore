@@ -25,8 +25,8 @@ instance/*.db
 instance/*.sqlite
 instance/*.sqlite3
 
-# Логи
-*.log
-backups/
+# Deploy environment and release state
+.env.deploy
+.release-state*
 
 .gremlins_cache/
