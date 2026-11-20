@@ -7,7 +7,10 @@ STATE_FILE="${RELEASE_STATE_FILE:-.release-state}"
 ROLLBACK_TAG="${ROLLBACK_TAG:-}"
 
 [ -f "$ENV_FILE" ] || { echo "Deployment env file not found: $ENV_FILE" >&2; exit 1; }
-[ -f "$STATE_FILE" ] || { echo "No saved release found; set ROLLBACK_TAG explicitly" >&2; exit 1; }
+[ -n "$ROLLBACK_TAG" ] || [ -f "$STATE_FILE" ] || {
+  echo "No saved release found; set ROLLBACK_TAG explicitly" >&2
+  exit 1
+}
 
 set -a
 . "$ENV_FILE"
@@ -36,7 +39,8 @@ for attempt in $(seq 1 60); do
   sleep 2
 done
 
-printf '%s\n' "$ROLLBACK_TAG" > "${STATE_FILE}.tmp"
-mv "${STATE_FILE}.tmp" "$STATE_FILE"
 BASE_URL="${BASE_URL:-http://127.0.0.1:${NGINX_PORT:-8080}}" \
 EXPECTED_VERSION="$APP_VERSION" scripts/release_smoke.sh
+
+printf '%s\n' "$ROLLBACK_TAG" > "${STATE_FILE}.tmp"
+mv "${STATE_FILE}.tmp" "$STATE_FILE"

@@ -54,8 +54,8 @@ for attempt in $(seq 1 60); do
   sleep 2
 done
 
-printf '%s\n' "$IMAGE_TAG" > "${STATE_FILE}.tmp"
-mv "${STATE_FILE}.tmp" "$STATE_FILE"
-
 BASE_URL="${BASE_URL:-http://127.0.0.1:${NGINX_PORT:-8080}}" \
 EXPECTED_VERSION="$APP_VERSION" bash scripts/release_smoke.sh
+
+printf '%s\n' "$IMAGE_TAG" > "${STATE_FILE}.tmp"
+mv "${STATE_FILE}.tmp" "$STATE_FILE"
