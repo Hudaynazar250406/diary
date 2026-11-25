@@ -331,10 +331,17 @@ publish:
     - trap 'rm -rf "$DOCKER_CONFIG"' EXIT
     - printf '%s' "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin
     - docker load --input image.tar.gz
+    # Релизный тег обязателен для CD: deploy разворачивает именно ${CI_COMMIT_TAG},
+    # а SHA-тег остаётся для трассировки артефакта до коммита.
+    - release_tag="${CI_COMMIT_TAG:-${CI_COMMIT_SHA}}"
     - docker tag "studenttrack:${CI_COMMIT_SHA}" "${CI_REGISTRY_IMAGE}:${CI_COMMIT_SHA}"
     - docker tag "studenttrack-nginx:${CI_COMMIT_SHA}" "${CI_REGISTRY_IMAGE}-nginx:${CI_COMMIT_SHA}"
+    - docker tag "studenttrack:${CI_COMMIT_SHA}" "${CI_REGISTRY_IMAGE}:${release_tag}"
+    - docker tag "studenttrack-nginx:${CI_COMMIT_SHA}" "${CI_REGISTRY_IMAGE}-nginx:${release_tag}"
     - docker push "${CI_REGISTRY_IMAGE}:${CI_COMMIT_SHA}"
     - docker push "${CI_REGISTRY_IMAGE}-nginx:${CI_COMMIT_SHA}"
+    - docker push "${CI_REGISTRY_IMAGE}:${release_tag}"
+    - docker push "${CI_REGISTRY_IMAGE}-nginx:${release_tag}"
 deploy_preproduction:
   stage: deploy
   image: alpine:3.21
