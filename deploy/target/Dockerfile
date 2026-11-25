@@ -15,6 +15,9 @@ RUN apk add --no-cache openssh-server docker-cli docker-cli-compose bash curl tz
 RUN printf '%s\n' '#!/bin/sh' 'export DOCKER_HOST="${DOCKER_HOST:-unix:///var/run/docker.sock}"' 'exec /usr/bin/docker "$@"' > /usr/local/bin/docker \
     && chmod +x /usr/local/bin/docker
 
+COPY release-tool.sh /usr/local/bin/release-tool
+RUN chmod +x /usr/local/bin/release-tool
+
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
