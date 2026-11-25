@@ -1,4 +1,4 @@
-.PHONY: setup run test quality health verify migrate backup restore up down dev-db coverage mutation container-check
+.PHONY: setup run test quality health verify migrate backup restore up down dev-db coverage mutation container-check release-checks
 
 PYTHON = python
 
@@ -65,3 +65,7 @@ container-check:
 	@echo "Running container environment checks..."
 	$(PYTHON) scripts/container_check.py
 	@echo "Container check completed successfully."
+
+release-checks:
+	@echo "Running release rejection scenarios..."
+	bash scripts/release_checks.sh
