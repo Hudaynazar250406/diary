@@ -30,3 +30,17 @@ instance/*.sqlite3
 .release-state*
 
 .gremlins_cache/
+
+# Резервные копии БД содержат данные и в репозиторий не попадают
+backups/*.sql
+backups/*.dump
+
+# Файлы окружений развёртывания и наблюдаемости
+deploy/.env.deploy
+.env.deploy
+.env.observability
+
+# Ключи и окружение демонстрационного pre-production сервера
+deploy/target/.ssh/
+.env.target
+

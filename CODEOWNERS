@@ -11,4 +11,8 @@
 /requirements*.lock @root
 /scripts/ @root
 /.flake8 @root
-/pytest.ini @root
+/pyproject.toml @root
+/nginx/ @root
+/deploy/ @root
+/scripts/deploy.sh @root
+/scripts/rollback.sh @root

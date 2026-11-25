@@ -393,7 +393,7 @@ Pipeline публикует два immutable-образа: приложение 
 
 1. `publish` запускается только для `main` или тега `release-*` после тестов, security-проверок и image scan.
 2. `deploy_preproduction` запускается вручную, использует отдельную SSH-учётную запись и `resource_group`, исключающую два конкурирующих deploy.
-3. `verify_preproduction` проверяет `/health`, `/version` и пользовательский сценарий открытия `/register`. Ошибка любой проверки делает job и pipeline неуспешными.
+3. `verify_preproduction` проверяет `/health`, `/version` и основной пользовательский сценарий — регистрация, вход и личный кабинет, то есть запись и чтение БД. Ошибка любой проверки делает job и pipeline неуспешными.
 4. `rollback_preproduction` запускается вручную с защищённой переменной `ROLLBACK_TAG`; сервер снова делает только pull и выполняет те же smoke-проверки.
 
 ### Версия релиза
@@ -417,7 +417,36 @@ curl http://localhost:8080/version
 DEPLOY_ENV_FILE=deploy/.env.deploy ROLLBACK_TAG=release-2026-01 scripts/rollback.sh
 ```
 
-Для демонстрации неудачного выпуска укажите неверный `PREPRODUCTION_URL`, остановите один из обязательных сервисов или задайте неверный `EXPECTED_VERSION`: `verify_preproduction` завершится с ошибкой, а предыдущая версия останется доступной для ручного rollback.
+Перед smoke-проверкой `scripts/deploy.sh` применяет миграции к свежей БД (`flask db upgrade`), поэтому проверяется актуальная схема, а не только запущенные контейнеры. Если smoke падает, скрипт завершается с ошибкой, не обновляет `.release-state` и печатает готовую команду rollback.
+
+### Локальная репетиция релиза
+
+Полный цикл проверяется без GitLab — на локальном registry и локальном pre-production Compose:
+
+```bash
+# 1. Собрать и опубликовать релиз в registry
+docker build -t localhost:5050/diary:release-2026-12 .
+docker tag studenttrack-nginx:1.0.0 localhost:5050/diary-nginx:release-2026-12
+docker push localhost:5050/diary:release-2026-12
+docker push localhost:5050/diary-nginx:release-2026-12
+
+# 2. Развернуть (pull, миграции, smoke)
+DEPLOY_ENV_FILE=deploy/.env.deploy IMAGE_TAG=release-2026-12 APP_VERSION=release-2026-12 bash scripts/deploy.sh
+curl http://127.0.0.1:8081/version
+
+# 3. Вернуть предыдущий релиз
+DEPLOY_ENV_FILE=deploy/.env.deploy ROLLBACK_TAG=release-2026-11 bash scripts/rollback.sh
+```
+
+Отрицательные сценарии (должны завершаться ошибкой и не менять `.release-state`):
+
+| Сценарий | Команда |
+|---|---|
+| Неверный формат тега | `IMAGE_TAG=1.2.3 bash scripts/deploy.sh` |
+| Отсутствующая переменная | `DEPLOY_ENV_FILE=env-without-secret bash scripts/deploy.sh` |
+| Недоступный registry | `IMAGE_REPOSITORY=localhost:5999/diary bash scripts/deploy.sh` |
+| Приложение живо, но сценарий не работает | остановить `db` и запустить `release_smoke.sh` — регистрация вернёт `500` |
+
 ## Проверка работоспособности
 
 ```text
@@ -670,7 +699,7 @@ python -m pytest tests/test_schedules.py -v
 | `test_mutation_killers.py` | граничные тесты, уничтожающие выживших мутантов (часть 1) |
 | `test_mutation_killers_2.py` | граничные тесты, уничтожающие выживших мутантов (часть 2) |
 
-Всего собирается 140 тестов.
+Всего собирается 146 тестов.
 
 ### Мутационное тестирование
 
@@ -760,7 +789,9 @@ flake8 .
 - `docs/api.md` — описание HTTP API;
 - `CONTRIBUTING.md` — требования к эксплуатации контейнерного окружения и порядок внесения изменений;
 - `reports/LR2.md` — отчёт о развёртывании и проверке защищённости системы;
-- `reports/LR4.md` — отчёт по контейнеризации и автоматической проверке окружения.
+- `reports/LR4.md` — отчёт по контейнеризации и автоматической проверке окружения;
+- `reports/LR6.md` — отчёт по Continuous Delivery и проверке работающего релиза;
+- `docs/COMPLIANCE.md` — сверка репозитория с методичкой (ЛР1–ЛР8): что подтверждено, что осталось.
 
 ## Статус проекта
 
@@ -775,5 +806,6 @@ flake8 .
 - ограничение частоты запросов на Nginx (10 r/s на IP, `429` при превышении, `/health` исключён);
 - автоматическая проверка окружения (`make container-check`);
 - скрипты резервного копирования и восстановления базы данных (`scripts/backup.py`, `scripts/restore.py`);
-- автоматические тесты (140), мутационное тестирование (pytest-gremlins) и статический анализ кода;
+- Continuous Delivery: endpoint `/version`, публикация образов в registry, ручной deploy в pre-production, smoke-проверка релиза и ручной rollback (`scripts/deploy.sh`, `scripts/rollback.sh`, `scripts/release_smoke.sh`);
+- автоматические тесты (146), мутационное тестирование (pytest-gremlins) и статический анализ кода;
 - сценарий нагрузочного тестирования на Locust (`locustfile.py`).

@@ -23,6 +23,13 @@ class Config:
     )
     SQLALCHEMY_TRACK_MODIFICATIONS = False
 
+    # Переподключение после аварии БД: без pre_ping первый запрос после
+    # перезапуска PostgreSQL обслуживается мёртвым соединением и отдаёт 500.
+    SQLALCHEMY_ENGINE_OPTIONS = {
+        "pool_pre_ping": True,
+        "pool_recycle": 1800,
+    }
+
     SECRET_KEY = os.getenv("SECRET_KEY")
 
     SESSION_COOKIE_HTTPONLY = True

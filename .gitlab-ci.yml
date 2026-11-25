@@ -3,7 +3,7 @@ workflow:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS'
       when: never
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE == "push" && ($CI_COMMIT_BRANCH || $CI_COMMIT_TAG)'
 
 stages:
   - lint
@@ -33,7 +33,7 @@ default:
 .check-rules:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE == "push" && ($CI_COMMIT_BRANCH || $CI_COMMIT_TAG)'
 
 .postgres-job:
   extends: .dind-python-job
@@ -357,7 +357,7 @@ deploy_preproduction:
     - printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
   script:
     - export RELEASE_TAG="${CI_COMMIT_TAG:-$CI_COMMIT_SHA}"
-    - ssh "$DEPLOY_USER@$DEPLOY_HOST" "cd '$DEPLOY_PATH' && DEPLOY_ENV_FILE='$DEPLOY_ENV_FILE' IMAGE_TAG='$RELEASE_TAG' APP_VERSION='$RELEASE_TAG' IMAGE_REPOSITORY='$CI_REGISTRY_IMAGE' NGINX_IMAGE='${CI_REGISTRY_IMAGE}-nginx' bash scripts/deploy.sh"
+    - ssh "$DEPLOY_USER@$DEPLOY_HOST" "cd '$DEPLOY_PATH' && BASE_URL='$PREPRODUCTION_URL' DEPLOY_ENV_FILE='$DEPLOY_ENV_FILE' IMAGE_TAG='$RELEASE_TAG' APP_VERSION='$RELEASE_TAG' IMAGE_REPOSITORY='${DEPLOY_IMAGE_REPOSITORY:-$CI_REGISTRY_IMAGE}' NGINX_IMAGE='${DEPLOY_IMAGE_REPOSITORY:-$CI_REGISTRY_IMAGE}-nginx' bash scripts/deploy.sh"
 
 verify_preproduction:
   stage: verify
@@ -392,4 +392,4 @@ rollback_preproduction:
     - chmod 600 ~/.ssh/id_ed25519
     - printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
   script:
-    - ssh "$DEPLOY_USER@$DEPLOY_HOST" "cd '$DEPLOY_PATH' && ROLLBACK_TAG='$ROLLBACK_TAG' DEPLOY_ENV_FILE='$DEPLOY_ENV_FILE' bash scripts/rollback.sh"
+    - ssh "$DEPLOY_USER@$DEPLOY_HOST" "cd '$DEPLOY_PATH' && BASE_URL='$PREPRODUCTION_URL' ROLLBACK_TAG='$ROLLBACK_TAG' DEPLOY_ENV_FILE='$DEPLOY_ENV_FILE' bash scripts/rollback.sh"

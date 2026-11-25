@@ -54,8 +54,17 @@ for attempt in $(seq 1 60); do
   sleep 2
 done
 
-BASE_URL="${BASE_URL:-http://127.0.0.1:${NGINX_PORT:-8080}}" \
-EXPECTED_VERSION="$APP_VERSION" bash scripts/release_smoke.sh
+# Миграции применяются один раз на релиз и до smoke-проверки: иначе
+# пользовательский сценарий проверяется на устаревшей схеме БД.
+compose exec -T --index 1 web python -m flask --app run db upgrade
+
+if ! BASE_URL="${BASE_URL:-http://127.0.0.1:${NGINX_PORT:-8080}}" \
+    EXPECTED_VERSION="$APP_VERSION" bash scripts/release_smoke.sh; then
+  printf 'Release %s is NOT accepted: smoke check failed.\n' "$IMAGE_TAG" >&2
+  printf 'Rollback: DEPLOY_ENV_FILE=%s ROLLBACK_TAG=%s bash scripts/rollback.sh\n' \
+    "$ENV_FILE" "$previous" >&2
+  exit 1
+fi
 
 printf '%s\n' "$IMAGE_TAG" > "${STATE_FILE}.tmp"
 mv "${STATE_FILE}.tmp" "$STATE_FILE"

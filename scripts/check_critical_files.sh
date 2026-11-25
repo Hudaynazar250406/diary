@@ -14,6 +14,19 @@ for file in "${critical_files[@]}"; do
   test -f "$file" || { echo "Missing critical file: $file" >&2; exit 1; }
 done
 
+# Защита приёмочных тестов: их удаление или массовое отключение не должно
+# проходить незаметно (требование ЛР5, п.13 и п.15).
+test_modules=$(find tests -maxdepth 1 -name 'test_*.py' | wc -l | tr -d ' ')
+if [ "$test_modules" -lt 10 ]; then
+  echo "Too few test modules: $test_modules (expected >= 10)" >&2
+  exit 1
+fi
+
+if grep -rEll --include='*.py' 'pytest\.mark\.skip|@unittest\.skip' tests >/dev/null 2>&1; then
+  echo "Skipped tests are forbidden: remove skip markers" >&2
+  exit 1
+fi
+
 ci_file=.gitlab-ci.yml
 for required in \
   'DOCKER_HOST: tcp://docker:2375' \
