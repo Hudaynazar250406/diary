@@ -18,7 +18,7 @@
 | 3 | Проверки, миграции, резервное копирование | ✅ | `make verify` проходит; форматирование проверяется только flake8 |
 | 4 | Контейнеризация | ✅ | `make container-check` |
 | 5 | Continuous Integration | ⚠️ | реализовано в ветках, в `main` не влито |
-| 6 | Continuous Delivery | ✅ | полный цикл проверен локально; CI-прогон на защите |
+| 6 | Continuous Delivery | ✅ | полный цикл проверен в локальном GitLab: publish → deploy → verify → rollback |
 | 7 | Управление конфигурацией | ⚠️ | Ansible есть в ветке `feature/lab7-configuration`, отдельной стадии в CI нет |
 | 8 | Наблюдаемость | ⚠️ | в ветке `feature/lab8-observability`, в `main` не влито |
 
@@ -141,8 +141,9 @@
   команду rollback при отказе; state не обновляется при провале.
 - Исправлена деградация после аварии БД: `pool_pre_ping` в `app/config.py`
   (первый запрос после перезапуска PostgreSQL больше не отдаёт 500).
-- Полный цикл релиза прогнан локально: publish → deploy → verify → rollback,
-  плюс четыре отрицательных сценария (`reports/LR6.md`, раздел 4).
+- Полный цикл релиза прогнан в локальном GitLab (pipeline #60, тег
+  `release-2026-15`): publish → deploy → verify → rollback — все 17 job зелёные;
+  четыре отрицательных сценария — `make release-checks`.
 
 - `.gitignore`: дампы БД и файлы окружений развёртывания больше не попадают в git.
 - Дампы `backups/*.sql` сняты с отслеживания (файлы остались на диске).

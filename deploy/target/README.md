@@ -38,6 +38,21 @@ docker compose -f deploy/target/docker-compose.target.yml --env-file deploy/targ
 ssh -i deploy/target/.ssh/id_ed25519 -p 2223 deploy@127.0.0.1 "docker ps"
 ```
 
+## Точка входа для pipeline
+
+На сервере установлен `release-tool` — тонкая обёртка, чтобы pipeline не
+передавал пути и URL аргументами (иначе они ломаются при разных shell):
+
+```bash
+ssh deploy@host "release-tool deploy release-2026-15"    # pull + миграции + smoke
+ssh deploy@host "release-tool verify release-2026-15"    # только проверка релиза
+ssh deploy@host "release-tool rollback release-2026-14"  # возврат версии
+```
+
+Каталог репозитория (`REPO_DIR`), файл окружения и `BASE_URL` берутся из
+окружения сервера, по умолчанию `/srv/diary`, `deploy/.env.deploy` и
+`http://host.docker.internal:8081`.
+
 ## Переменные GitLab
 
 | Переменная | Значение для локального стенда |

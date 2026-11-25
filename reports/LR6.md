@@ -104,7 +104,60 @@ pre-production Compose (порт 8081, проект `studenttrack-release`).
 `pool_pre_ping`, после чего релиз переживает аварию БД без перезапуска
 контейнеров (проверено: `docker stop/start db` → smoke проходит сразу).
 
-## 5. Проверка и ограничения
+## 5. Прогон в локальном GitLab
+
+Проверка выполнена на локальном GitLab (`http://localhost:8929`) с DinD-раннером
+и registry на `localhost:5050`.
+
+Что настроено в проекте:
+
+- защищённые ветка `main` и шаблон тегов `release-*` — без этого protected-переменные
+  (`TEST_DB_PASSWORD`, `CI_REGISTRY_PASSWORD`) не передаются в job, сервис
+  `postgres` стартует с пустым паролем и тесты падают;
+- переменные `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_PATH`, `DEPLOY_ENV_FILE`,
+  `DEPLOY_SSH_PRIVATE_KEY`, `DEPLOY_KNOWN_HOSTS`;
+- deploy/verify/rollback закреплены на docker-раннере тегом `lab5-python`;
+- на сервере установлен `release-tool` — pipeline передаёт только тег релиза,
+  а пути, env-файл и `BASE_URL` разрешаются на самом сервере.
+
+Схема прогона:
+
+```text
+git push --tags release-2026-15
+  → config-guard, lint, test, coverage, health, migrations, backup
+  → gitleaks, pip-audit, trivy-fs
+  → container-check
+  → build, trivy-image
+  → publish (SHA + release-2026-15)
+  → deploy_preproduction (manual) → release-tool deploy
+  → verify_preproduction → release-tool verify
+  → rollback_preproduction (manual) → release-tool rollback
+```
+
+### Результат прогона (pipeline #60, тег release-2026-15)
+
+Все 17 job завершились успешно:
+
+```text
+config-guard, lint, test, coverage, health, migrations, backup,
+gitleaks, pip-audit, trivy-fs, container-check, build, trivy-image,
+publish, deploy_preproduction, verify_preproduction, rollback_preproduction  -> success
+```
+
+Ключевые точки:
+
+- `deploy_preproduction` (ручной, после publish): `pull`, 4 healthy,
+  миграции, `Release smoke checks passed for release-2026-15`;
+- `verify_preproduction` (автоматически после deploy): та же проверка,
+  `/version` == `release-2026-15`;
+- `rollback_preproduction` (ручной, `ROLLBACK_TAG=release-2026-14`):
+  `Release smoke checks passed for release-2026-14`, и после отката
+  `GET /version` отдаёт `release-2026-14`.
+
+Это доказывает полный путь «коммит → CI → образ → registry → деплой →
+проверка → откат» и сценарий ручного возврата предыдущей версии.
+
+## 6. Проверка и ограничения
 
 Локально проверены: тесты, сборка и публикация образов, развёртывание,
 smoke-сценарий, rollback и отрицательные сценарии. Остаются внешние

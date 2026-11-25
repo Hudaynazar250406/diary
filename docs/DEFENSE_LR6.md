@@ -39,19 +39,28 @@
 1. **Локальный контур**: `make verify` — 146 тестов, покрытие 93,5 %, flake8.
 2. **Контейнерный контур**: `make container-check` — 23 статические проверки,
    сборка, 2 реплики, backup/restore в новый volume, SIGTERM.
-3. **Pipeline**: открыть pipeline тега `release-2026-14`, показать стадии
+3. **Pipeline**: открыть pipeline тега `release-2026-15` (номер 60), показать стадии
    `lint → test → security → container-check → build → publish`.
 4. **Публикация**: `docker manifest inspect localhost:5050/diary:release-2026-14`
    — образы с SHA и релизным тегом.
 5. **Deploy**: нажать `deploy_preproduction` → лог: `pull`, миграции, `4 healthy`,
    `Release smoke checks passed`.
-6. **Проверка релиза**: `curl $PREPRODUCTION_URL/version` → `release-2026-14`;
+6. **Проверка релиза**: `curl $PREPRODUCTION_URL/version` → `release-2026-15`;
    job `verify_preproduction` зелёный.
 7. **Провал**: `docker stop studenttrack-release-db-1` → `bash scripts/release_smoke.sh`
    → `POST /register returned HTTP 500`, exit 1. Показать, что `.release-state`
    не изменился.
-8. **Rollback**: job `rollback_preproduction` с `ROLLBACK_TAG=release-2026-13` →
-   `/version` = `release-2026-13`.
+8. **Rollback**: job `rollback_preproduction` с `ROLLBACK_TAG=release-2026-14` →
+   `/version` = `release-2026-14`.
+
+### Что должно быть настроено в GitLab
+
+- защищённые ветка `main` и шаблон тегов `release-*` — иначе protected-переменные
+  (`TEST_DB_PASSWORD`, `CI_REGISTRY_PASSWORD`) не попадут в job, сервис
+  `postgres` не стартует и тесты падают;
+- project variables: `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_PRIVATE_KEY`,
+  `DEPLOY_KNOWN_HOSTS`, `DEPLOY_PATH`, `DEPLOY_ENV_FILE`;
+- runner с тегом `lab5-python` (docker executor) — deploy-джобы закреплены на нём.
 
 ## 4. Сценарии отказа (проверка на защите)
 
