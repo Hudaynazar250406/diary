@@ -38,13 +38,27 @@ for file in "${critical_files[@]}"; do
 done
 
 # --- защита приёмочных тестов -------------------------------------------
-test_modules=$(find tests -maxdepth 1 -name 'test_*.py' | wc -l | tr -d ' ')
+# Самопроверка инструментов: в Alpine grep от busybox не поддерживает
+# некоторые ключи GNU. Если проверка не работает, она должна падать явно,
+# а не «молча проходить».
+echo "контрольная строка для самопроверки" | grep -qE 'контрольн.я строка' ||
+  fail "Самопроверка grep -E не прошла: проверки ниже недостоверны"
+
+test_files=$(find tests -maxdepth 1 -name 'test_*.py' -type f)
+test_modules=$(printf '%s\n' "${test_files}" | grep -c . || true)
 if [ "${test_modules}" -lt 10 ]; then
   fail "Слишком мало модулей тестов: ${test_modules} (ожидается >= 10)"
 fi
 
-if grep -rEl --include='*.py' 'pytest\.mark\.skip|@unittest\.skip|pytest\.mark\.xfail' tests >/dev/null 2>&1; then
-  fail "Пропуск тестов запрещён: уберите skip/xfail-маркеры"
+# xargs + grep -l вместо grep --include: --include не поддерживается
+# busybox-вариантом grep, из-за чего проверка ранее не срабатывала в CI.
+skip_markers=$(
+  printf '%s\n' "${test_files}" |
+    xargs grep -lE 'pytest\.mark\.skip|@unittest\.skip|pytest\.mark\.xfail' 2>/dev/null || true
+)
+if [ -n "${skip_markers}" ]; then
+  printf 'Пропуск тестов запрещён, найдено:\n%s\n' "${skip_markers}" >&2
+  exit 1
 fi
 
 grep -Fq -- '--cov-fail-under=80' Makefile || fail "Порог покрытия 80% не задан в Makefile"
