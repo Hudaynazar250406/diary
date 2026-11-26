@@ -1,50 +1,79 @@
 import os
-import tempfile
 
 import pytest
+from flask_migrate import upgrade
+from sqlalchemy import text
 
 from app import create_app
 from app.config import Config
 from app.extensions import db
 from app.models.user import User
 
+# Тестовая БД — PostgreSQL, отдельная от рабочей базы приложения.
+# Строка подключения приходит извне (CI: service postgres; локально: make dev-db),
+# чтобы не было скрытого перехода на другую СУБД, чем поставляется в образе.
+TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
 
-@pytest.fixture
-def app():
-    """Тестовое приложение с изолированной временной SQLite БД.
+if not TEST_DATABASE_URL:
+    # Без тестовой БД не подставляем другую СУБД «по умолчанию»: проверять
+    # пришлось бы не то, что поставляется. Завершаемся с одним явным сообщением.
+    pytest.exit(
+        "TEST_DATABASE_URL не задан. Тесты выполняются только на PostgreSQL: "
+        "укажите строку подключения к отдельной тестовой базе, например "
+        "postgresql+psycopg://user:password@127.0.0.1:5432/studenttrack_test",
+        returncode=1,
+    )
 
-    Для приложения (dev/prod) используется PostgreSQL, но для тестов
-    сознательно оставлена SQLite: она не требует внешнего сервера,
-    создаётся заново на каждый тест и работает быстрее, при этом
-    покрывает всю бизнес-логику приложения, так как код работает
-    с БД только через SQLAlchemy ORM без специфичного для конкретной
-    СУБД синтаксиса.
+
+class TestConfig(Config):
+    TESTING = True
+    SECRET_KEY = "test-secret-key-only-for-tests-32chars"
+    SQLALCHEMY_DATABASE_URI = TEST_DATABASE_URL
+
+
+def _truncate_all_tables():
+    """Очистить данные между тестами, сохранив схему, созданную миграциями."""
+    names = ", ".join(f'"{table.name}"' for table in reversed(db.metadata.sorted_tables))
+    db.session.rollback()
+    db.session.execute(text(f"TRUNCATE {names} RESTART IDENTITY CASCADE"))
+    db.session.commit()
+    db.session.remove()
+
+
+@pytest.fixture(scope="session")
+def _migrated_database():
+    """Один раз за сессию: чистая тестовая БД со схемой из миграций Alembic.
+
+    Тесты проверяют именно ту схему, которую получит поставляемое приложение,
+    поэтому расхождение «в тестах одна схема, в релизе другая» невозможно.
     """
+    application = create_app(TestConfig)
 
-    db_fd, db_path = tempfile.mkstemp(suffix=".db")
-    os.close(db_fd)
-
-    class TestConfig(Config):
-        TESTING = True
-        SECRET_KEY = "test-secret-key"
-        SQLALCHEMY_DATABASE_URI = f"sqlite:///{db_path}"
-
-    test_app = create_app(TestConfig)
-
-    with test_app.app_context():
-        # Тестовая схема создаётся напрямую из моделей (без Alembic):
-        # миграции рассчитаны на PostgreSQL, а SQLite не поддерживает
-        # часть ALTER TABLE, поэтому в тестах используем create_all.
-        db.create_all()
-        yield test_app
-
-        db.session.remove()
-        db.drop_all()
+    with application.app_context():
+        db.session.execute(text("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public"))
+        db.session.commit()
+        upgrade()
         db.session.remove()
         db.engine.dispose()
 
-    if os.path.exists(db_path):
-        os.unlink(db_path)
+    return TEST_DATABASE_URL
+
+
+@pytest.fixture
+def app(_migrated_database):
+    """Новое приложение на каждый тест с чистыми данными.
+
+    Приложение создаётся заново, поэтому изменения app.config внутри одного
+    теста не влияют на следующий. Данные очищаются усечением таблиц, схема
+    (из миграций) сохраняется.
+    """
+    application = create_app(TestConfig)
+
+    with application.app_context():
+        yield application
+        _truncate_all_tables()
+        db.session.remove()
+        db.engine.dispose()
 
 
 @pytest.fixture
