@@ -1,6 +1,12 @@
-.PHONY: setup run test quality health verify migrate backup restore up down dev-db coverage mutation container-check release-checks
+.PHONY: setup run test quality format-check sast deps-check health verify coverage mutation
+.PHONY: migrate backup restore up down dev-db container-check release-checks
+.PHONY: migrate-check backup-check
 
-PYTHON = python
+PYTHON ?= python
+# Тесты идут против одной общей тестовой БД PostgreSQL, поэтому параллельные
+# воркеры pytest-xdist мешали бы друг другу (усечение таблиц). Прогон
+# последовательный; ускорение достигается тем, что схема создаётся один раз.
+PYTEST_ARGS ?= -v -n 0
 
 setup:
 	@echo "Installing project dependencies..."
@@ -12,8 +18,8 @@ run:
 	$(PYTHON) run.py
 
 test:
-	@echo "Running tests in parallel..."
-	$(PYTHON) -m pytest -v -n auto
+	@echo "Running tests..."
+	$(PYTHON) -m pytest $(PYTEST_ARGS)
 	@echo "Tests completed successfully."
 
 quality:
@@ -21,12 +27,27 @@ quality:
 	$(PYTHON) -m flake8 --config=setup.cfg app tests run.py scripts
 	@echo "Quality check completed successfully."
 
+format-check:
+	@echo "Checking formatting (ruff format --check)..."
+	$(PYTHON) -m ruff format --check app tests scripts run.py
+	@echo "Formatting check completed successfully."
+
+sast:
+	@echo "Running SAST (bandit)..."
+	$(PYTHON) -m bandit -r app scripts run.py
+	@echo "SAST completed successfully."
+
+deps-check:
+	@echo "Checking dependency version alignment..."
+	$(PYTHON) scripts/check_deps.py
+	@echo "Dependency check completed successfully."
+
 health:
 	$(PYTHON) scripts/verify.py
 
 coverage:
 	@echo "Running coverage..."
-	$(PYTHON) -m pytest --cov=app --cov-report=term-missing --cov-fail-under=80 -q -n auto
+	$(PYTHON) -m pytest --cov=app --cov-report=term-missing --cov-fail-under=80 -q -n 0
 	@echo "Coverage check completed successfully."
 
 mutation:
@@ -34,14 +55,26 @@ mutation:
 	$(PYTHON) -m pytest --gremlins
 	@echo "Mutation testing completed."
 
-verify: test quality coverage
-	$(PYTHON) scripts/verify.py
+# Полный локальный контур: ровно те же команды вызываются в CI.
+verify: deps-check quality format-check sast test coverage health
 	@echo "Full verification completed successfully."
 
 migrate:
 	@echo "Applying migrations in container..."
 	docker compose exec -T --index 1 web python -m flask --app run db upgrade
 	@echo "Migrations applied."
+
+# Проверка миграций на чистой БД и на БД с данными (пункты 4-5 структуры CI).
+migrate-check:
+	@echo "Checking migrations on clean and populated database..."
+	$(PYTHON) scripts/migrate_check.py
+	@echo "Migration check completed successfully."
+
+# Проверка цикла backup -> повреждение -> restore (пункт 6 структуры CI).
+backup-check:
+	@echo "Checking backup/corruption/restore cycle..."
+	sh scripts/backup_check.sh
+	@echo "Backup/restore check completed successfully."
 
 backup:
 	@echo "Backing up DB..."
