@@ -1,3 +1,39 @@
+# Конфигурация инструментов качества.
+#
+# Разделение ответственности (чтобы не было двух анализирующих одно и то же):
+#   flake8  — линтер (pycodestyle + pyflakes), конфигурация в setup.cfg;
+#   ruff    — только проверка форматирования (ruff format --check);
+#   bandit  — SAST (статический анализ безопасности);
+#   pytest-gremlins — мутационное тестирование.
+
+[tool.ruff]
+# Совпадает с max-line-length в setup.cfg: инструменты не должны
+# предъявлять разные требования к одной и той же строке.
+line-length = 120
+target-version = "py313"
+exclude = [
+    ".venv",
+    "venv",
+    "env",
+    "instance",
+    "migrations/versions",
+]
+
+[tool.ruff.format]
+# Формат совместим с black-стилем; кавычки и отступы — по умолчанию.
+quote-style = "double"
+
+[tool.bandit]
+# Список пропусков намеренно пуст: все оправданные случаи помечены
+# в коде аннотацией `# nosec <код правил> - <обоснование>`, чтобы
+# исключение было видно рядом с местом, к которому относится.
+exclude_dirs = [
+    ".venv",
+    "venv",
+    "env",
+    "instance",
+]
+
 # Конфигурация мутационного тестирования (pytest-gremlins).
 # Запуск: make mutation  (pytest --gremlins)
 [tool.pytest-gremlins]
