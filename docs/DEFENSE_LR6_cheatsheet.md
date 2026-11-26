@@ -1,35 +1,64 @@
-# ЛР6 — шпаргалка (одна страница)
+# ЛР6 — шпаргалка (копируй и вставляй)
 
 **Суть:** зелёная сборка ≠ работающий релиз. Принят только тот релиз, который развернули и проверили.
 
-**Путь:** код → `make verify` → CI → build → registry → deploy (pull+миграции+smoke) → verify → rollback при провале.
+> Всё в блоках ниже можно копировать целиком.
 
-**Что нажимать в pipeline:** publish (авто) → `deploy_preproduction` (руками) → `verify` (авто) → `rollback` (руками при провале).
+## 1. Поднять preprod-сервер
 
-**Что показать:**
-`make verify` · `make container-check` · pipeline №60 · `curl :8081/version` · `make release-checks` · rollback.
+```bash
+docker compose -f deploy/target/docker-compose.target.yml --env-file deploy/target/.env up -d
+ssh -i deploy/target/.ssh/id_ed25519 deploy@127.0.0.1 "whoami"   # должен ответить deploy
+```
 
-**Порядок запуска и проверки:**
-1. Поднять preprod-сервер: `docker compose -f deploy/target/docker-compose.target.yml --env-file deploy/target/.env up -d`.
-2. Локально: `make verify` → `make container-check` → `make release-checks`.
-3. Запушить тег: `git tag release-X HEAD && git push gitlab refs/tags/release-X`.
-4. Pipeline: `publish` (авто) → нажать `deploy_preproduction` → `verify` (авто).
-5. Проверить: `curl :8081/version` → release-X.
-6. Отказ: `docker stop ...-db-1` → `POST /register 500`.
-7. Откат: `ssh deploy@127.0.0.1 "release-tool rollback release-Y"` → `/version` снова Y.
+## 2. Локальные проверки
 
-**13 пунктов методички:**
-1 окружение (8081) · 2 SSH-пользователь deploy · 3 только pull · 4 настройки в .env.deploy · 5 деплой после publish · 6 main/release-*, вручную · 7 4 healthy + smoke · 8 /version · 9 state после успеха · 10 deploy/rollback тега · 11 resource_group · 12 сквозной выпуск · 13 неудачный релиз+откат.
+```bash
+make verify
+make container-check
+make release-checks
+```
 
-**Сценарии отказа:**
-- `IMAGE_TAG=1.2.3` → exit 1
-- `IMAGE_TAG=release-9999` → `failed to resolve reference`
-- env без `SECRET_KEY` → exit 1
-- registry `localhost:5999` → pull error
-- `docker stop ...-db-1` → `POST /register 500`
-- `ROLLBACK_TAG=release-2026-14` → `/version` снова 14
+## 3. Выпустить релиз (тег)
 
-**Ответы за 10 секунд:**
+```bash
+git tag release-2026-16 HEAD
+git push gitlab refs/tags/release-2026-16
+```
+
+Дальше в GitLab: `publish` идёт сам → нажать `deploy_preproduction` → `verify` идёт сам.
+
+## 4. Проверить релиз
+
+```bash
+curl http://127.0.0.1:8081/version
+curl http://127.0.0.1:8081/health
+```
+
+## 5. Сценарии отказа (должны падать)
+
+```bash
+make release-checks
+IMAGE_TAG=1.2.3 bash scripts/deploy.sh
+IMAGE_TAG=release-9999 bash scripts/deploy.sh
+IMAGE_REPOSITORY=localhost:5999/diary bash scripts/deploy.sh
+docker stop studenttrack-release-db-1        # потом smoke: POST /register 500
+docker start studenttrack-release-db-1
+```
+
+## 6. Откат
+
+```bash
+ssh deploy@127.0.0.1 "release-tool rollback release-2026-15"
+curl http://127.0.0.1:8081/version            # снова release-2026-15
+```
+
+## 13 пунктов методички
+
+1 окружение (8081) · 2 SSH-пользователь deploy · 3 только pull · 4 настройки в `.env.deploy` · 5 деплой после publish · 6 main/release-*, вручную · 7 4 healthy + smoke · 8 `/version` · 9 state после успеха · 10 deploy/rollback тега · 11 resource_group · 12 сквозной выпуск · 13 неудачный релиз + откат.
+
+## Ответы за 10 секунд
+
 - сервер не собирает образ → иначе на проде не тот образ, что проверен в CI
 - `/health` не трогает БД → поэтому smoke пишет/читает БД
 - провал smoke → state не меняется, pipeline красный, ручной откат
