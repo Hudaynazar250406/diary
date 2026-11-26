@@ -4,16 +4,19 @@
 проверяет ответ, останавливает сервер.
 Работает в Windows, Linux, macOS.
 """
+
 import json
 import os
-import subprocess
+
+# subprocess запускает собственный run.py текущим интерпретатором
+# по фиксированному пути (без shell).
+import subprocess  # nosec B404
 import sys
 import time
 import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-HEALTH_URL = "http://127.0.0.1:5000/health"
 TIMEOUT = 15
 
 
@@ -22,7 +25,8 @@ def wait_for_health():
     last_error = None
     while time.time() - start < TIMEOUT:
         try:
-            with urllib.request.urlopen(HEALTH_URL, timeout=1) as r:
+            # URL — литерал http://127.0.0.1:5000/health, схема file:/ недостижима.
+            with urllib.request.urlopen("http://127.0.0.1:5000/health", timeout=1) as r:  # nosec B310
                 if r.status == 200:
                     body = r.read().decode()
                     data = json.loads(body)
@@ -43,7 +47,7 @@ def main():
     env["FLASK_ENV"] = "development"
 
     print("Starting application...")
-    proc = subprocess.Popen(
+    proc = subprocess.Popen(  # nosec B603
         [sys.executable, "run.py"],
         cwd=ROOT,
         env=env,

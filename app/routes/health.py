@@ -12,7 +12,9 @@ def health_check():
     Поле ``instance`` — hostname контейнера: позволяет убедиться, что запросы
     распределяются между несколькими экземплярами приложения за балансировщиком.
     """
-    return jsonify({
-        "status": "ok",
-        "instance": socket.gethostname(),
-    }), 200
+    return jsonify(
+        {
+            "status": "ok",
+            "instance": socket.gethostname(),
+        }
+    ), 200

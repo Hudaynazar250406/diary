@@ -1,5 +1,8 @@
 """Восстановление БД из резервной копии через docker compose exec psql."""
-import subprocess
+
+# subprocess запускает docker compose по фиксированному списку аргументов
+# (без shell), внешние данные в команду не подставляются.
+import subprocess  # nosec B404
 import sys
 import os
 from pathlib import Path
@@ -28,22 +31,39 @@ print(f"Restore <- {dump_file.name}")
 
 # 1. Сбрасываем схему
 drop_cmd = [
-    "docker", "compose", "exec", "-T", DB_SERVICE,
-    "psql", "-U", DB_USER, "-d", DB_NAME,
-    "-c", "DROP SCHEMA public CASCADE; CREATE SCHEMA public;",
+    "docker",
+    "compose",
+    "exec",
+    "-T",
+    DB_SERVICE,
+    "psql",
+    "-U",
+    DB_USER,
+    "-d",
+    DB_NAME,
+    "-c",
+    "DROP SCHEMA public CASCADE; CREATE SCHEMA public;",
 ]
-r = subprocess.run(drop_cmd, cwd=ROOT)
+r = subprocess.run(drop_cmd, cwd=ROOT)  # nosec B603
 if r.returncode != 0:
     print("Drop schema FAILED", file=sys.stderr)
     sys.exit(1)
 
 # 2. Заливаем дамп
 restore_cmd = [
-    "docker", "compose", "exec", "-T", DB_SERVICE,
-    "psql", "-U", DB_USER, "-d", DB_NAME,
+    "docker",
+    "compose",
+    "exec",
+    "-T",
+    DB_SERVICE,
+    "psql",
+    "-U",
+    DB_USER,
+    "-d",
+    DB_NAME,
 ]
 with open(dump_file, "rb") as f:
-    r = subprocess.run(restore_cmd, stdin=f, cwd=ROOT)
+    r = subprocess.run(restore_cmd, stdin=f, cwd=ROOT)  # nosec B603
     if r.returncode != 0:
         print("Restore FAILED", file=sys.stderr)
         sys.exit(1)

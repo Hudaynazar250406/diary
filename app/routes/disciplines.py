@@ -31,7 +31,7 @@ def get_discipline(discipline_id):
 def create_discipline():
     """Создание новой дисциплины."""
     data = request.get_json(silent=True)
-    
+
     if not data:
         abort(400, description="Тело запроса не может быть пустым")
     if "discipline_name" not in data:

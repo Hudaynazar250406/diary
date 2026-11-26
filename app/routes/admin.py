@@ -20,9 +20,7 @@ def list_users():
         User.id.asc(),
     ).all()
 
-    return jsonify(
-        [user.to_dict() for user in users]
-    ), 200
+    return jsonify([user.to_dict() for user in users]), 200
 
 
 @admin_bp.put("/users/<int:user_id>/role")
@@ -39,10 +37,7 @@ def update_user_role(user_id):
     if user.role == User.ROLE_ADMIN:
         abort(
             400,
-            description=(
-                "Роль администратора изменяется "
-                "только через CLI"
-            ),
+            description=("Роль администратора изменяется только через CLI"),
         )
 
     data = request.get_json(silent=True) or {}
@@ -83,10 +78,7 @@ def update_user_student(user_id):
     if user.role != User.ROLE_STUDENT:
         abort(
             400,
-            description=(
-                "Привязать запись студента можно "
-                "только к пользователю с ролью student"
-            ),
+            description=("Привязать запись студента можно только к пользователю с ролью student"),
         )
 
     data = request.get_json(silent=True) or {}
@@ -117,10 +109,7 @@ def update_user_student(user_id):
     if existing_user is not None:
         abort(
             400,
-            description=(
-                "Этот студент уже привязан "
-                "к другому аккаунту"
-            ),
+            description=("Этот студент уже привязан к другому аккаунту"),
         )
 
     user.student_id = student.id

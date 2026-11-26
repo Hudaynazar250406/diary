@@ -183,10 +183,7 @@ def test_student_sees_own_disciplines(
 
     assert len(disciplines) == 2
 
-    names = {
-        discipline["discipline_name"]
-        for discipline in disciplines
-    }
+    names = {discipline["discipline_name"] for discipline in disciplines}
 
     assert names == {
         "DevOps",

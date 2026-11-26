@@ -4,7 +4,6 @@ from app.models.group import Group
 
 
 class StudentService:
-
     @staticmethod
     def create(data):
         full_name = data.get("full_name")
