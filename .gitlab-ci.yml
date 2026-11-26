@@ -398,7 +398,7 @@ container-check:
   script:
     # Проверка контейнерного окружения (ЛР4): окружение поднимается через DinD,
     # job-контейнер выполняет только оркестрацию.
-    - apk add --no-cache python3
+    - apk add --no-cache python3 make
     - export COMPOSE_PROJECT_NAME="ci-check-${CI_PIPELINE_ID}-${CI_JOB_ID}"
     # Пароли одноразового окружения генерируются в job (не хранятся в переменных).
     - TEST_DB_PASSWORD="$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')"
