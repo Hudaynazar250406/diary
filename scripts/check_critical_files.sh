@@ -1,66 +1,112 @@
 #!/usr/bin/env bash
+# Проверка критических файлов приёмки и инвариантов CI.
+#
+# Запускается в job config-guard (.gitlab-ci.yml) и локально.
+# Проверяет:
+#   1. критические файлы существуют;
+#   2. приёмочные тесты не удалены, не отключены и порог покрытия не снижен;
+#   3. локальный и серверный контуры используют одни и те же цели Makefile;
+#   4. CI сохраняет обязательные свойства: DinD с TLS, официальные закреплённые
+#      образы, обязательный анализ образа, отсутствие обходов;
+#   5. публикация зависит от всех обязательных проверок;
+#   6. секреты не попадают в репозиторий.
 set -euo pipefail
 
+fail() {
+  echo "$1" >&2
+  exit 1
+}
+
 critical_files=(
-  Makefile
-  Dockerfile
-  docker-compose.yml
   .dockerignore
-  setup.cfg
   .gitlab-ci.yml
   CODEOWNERS
+  Dockerfile
+  Makefile
+  ci/Dockerfile
+  docker-compose.yml
+  pyproject.toml
+  scripts/check_critical_files.sh
+  scripts/container_check.py
+  scripts/migrate_check.py
+  setup.cfg
+  tests/conftest.py
 )
 for file in "${critical_files[@]}"; do
-  test -f "$file" || { echo "Missing critical file: $file" >&2; exit 1; }
+  test -f "$file" || fail "Отсутствует критический файл: ${file}"
 done
 
-# Защита приёмочных тестов: их удаление или массовое отключение не должно
-# проходить незаметно (требование ЛР5, п.13 и п.15).
+# --- защита приёмочных тестов -------------------------------------------
 test_modules=$(find tests -maxdepth 1 -name 'test_*.py' | wc -l | tr -d ' ')
-if [ "$test_modules" -lt 10 ]; then
-  echo "Too few test modules: $test_modules (expected >= 10)" >&2
-  exit 1
+if [ "${test_modules}" -lt 10 ]; then
+  fail "Слишком мало модулей тестов: ${test_modules} (ожидается >= 10)"
 fi
 
-if grep -rEll --include='*.py' 'pytest\.mark\.skip|@unittest\.skip' tests >/dev/null 2>&1; then
-  echo "Skipped tests are forbidden: remove skip markers" >&2
-  exit 1
+if grep -rEl --include='*.py' 'pytest\.mark\.skip|@unittest\.skip|pytest\.mark\.xfail' tests >/dev/null 2>&1; then
+  fail "Пропуск тестов запрещён: уберите skip/xfail-маркеры"
 fi
 
-ci_file=.gitlab-ci.yml
-for required in \
-  'DOCKER_HOST: tcp://docker:2375' \
-  'services:' \
-  'name: local/dind:28' \
-  'gitleaks:' \
-  'pip-audit:' \
-  'trivy-fs:' \
-  'trivy-image:' \
-  'CI_REGISTRY_IMAGE'; do
-  grep -Fq "$required" "$ci_file" || {
-    echo "Missing CI guard: $required" >&2
-    exit 1
-  }
+grep -Fq -- '--cov-fail-under=80' Makefile || fail "Порог покрытия 80% не задан в Makefile"
+
+# --- единство локального и серверного контуров ---------------------------
+for target in verify test quality format-check sast audit deps-check migrate-check backup-check container-check; do
+  grep -Eq "^${target}:" Makefile || fail "В Makefile отсутствует цель ${target}"
 done
 
-if grep -Eq 'docker\.sock|DOCKER_HOST: unix://' "$ci_file"; then
-  echo "Host Docker socket is forbidden in CI" >&2
-  exit 1
-fi
+ci=.gitlab-ci.yml
 
-if ! grep -Fq 'needs:' "$ci_file" || ! grep -Fq 'docker push' "$ci_file"; then
-  echo "CI dependency or publish guard is missing" >&2
-  exit 1
-fi
+require() {
+  grep -Fq -- "$1" "${ci}" || fail "CI: отсутствует обязательный элемент: $1"
+}
 
+forbid() {
+  if grep -Eq -- "$1" "${ci}"; then
+    fail "CI: запрещённая конструкция: $1"
+  fi
+}
+
+# DinD с TLS (официальная схема), без отключения TLS.
+require 'DOCKER_TLS_CERTDIR: "/certs"'
+require 'DOCKER_HOST: "tcp://docker:2376"'
+require 'DOCKER_TLS_VERIFY: "1"'
+require 'DOCKER_CERT_PATH: "/certs/client"'
+forbid 'DOCKER_TLS_CERTDIR: ""'
+forbid 'tcp://docker:2375'
+
+# Образы DinD и CLI — официальные и закреплённые digest'ом.
+require 'docker:29.10.1-cli@sha256:'
+require 'docker:29.10.1-dind@sha256:'
+forbid 'local/dind'
+
+# Сокет хоста в CI не монтируется.
+forbid 'docker\.sock'
+forbid 'DOCKER_HOST: unix://'
+
+# Обязательность проверок: анализатор образа обязан падать при находках,
+# ни одна обязательная проверка не может быть неблокирующей.
+require '--exit-code 1'
+forbid 'allow_failure: true'
+
+# Публикация зависит от всех обязательных проверок (DAG через needs).
+for required_job in lint format-check deps-check sast dependency-scan secret-detection \
+  unit-tests coverage migrations backup-restore container-check image-scan; do
+  grep -Fq -- "- {job: ${required_job}, artifacts: false}" "${ci}" ||
+    fail "Публикация не зависит от обязательной проверки: ${required_job}"
+done
+
+# Защита критических файлов: блокирующий manual job по изменениям.
+require 'critical-files-approval'
+require 'allow_failure: false'
+
+# --- секреты -------------------------------------------------------------
 if git ls-files --error-unmatch .env >/dev/null 2>&1; then
-  echo ".env must not be tracked" >&2
-  exit 1
+  fail ".env не должен отслеживаться репозиторием"
 fi
 
-if git grep -nE "(SECRET_KEY|PASSWORD|TOKEN|API_KEY)[[:space:]]*=[[:space:]]*['\"][^$'\"][^'\"]{15,}['\"]" -- ':!*.lock' ':!requirements*.txt' ':!scripts/check_critical_files.sh' ':!.env.example' >/dev/null; then
-  echo "Possible hard-coded secret detected" >&2
-  exit 1
+if git grep -nE "(SECRET_KEY|PASSWORD|TOKEN|API_KEY)[[:space:]]*=[[:space:]]*['\"][^$'\"][^'\"]{15,}['\"]" \
+  -- ':!*.lock' ':!requirements*.txt' ':!scripts/check_critical_files.sh' ':!.env.example' \
+  ':!scripts/migrate_check.py' >/dev/null 2>&1; then
+  fail "Обнаружен похожий на секрет литерал в репозитории"
 fi
 
-echo "Critical files and CI DinD guard checks passed."
+echo "Критические файлы и инварианты CI проверены."

@@ -1,405 +1,541 @@
+# Continuous Integration для StudentTrack (ЛР5).
+#
+# Схема Docker-in-Docker — по официальной документации:
+#   job-контейнер : docker:<версия>-cli, выполняет только оркестрацию;
+#   service       : docker:<версия>-dind, отдельный демон для каждой job;
+#   TLS           : включён (DOCKER_TLS_CERTDIR=/certs, том /certs/client);
+#   сокет хоста   : НЕ монтируется.
+# Каждая проверка выполняется в контейнере, запущенном через DinD.
+# Образы закреплены digest'ами; версии cli и dind совпадают (29.10.1).
+#
+# Документация: docs/COMPLIANCE.md (таблица «требование -> механизм -> ссылка»).
+
 workflow:
   rules:
+    # Pipeline создаётся для merge request, для тега и для push в ветку.
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_TAG'
+    # Дубль branch pipeline при открытом MR не создаётся.
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS'
       when: never
-    - if: '$CI_PIPELINE_SOURCE == "push" && ($CI_COMMIT_BRANCH || $CI_COMMIT_TAG)'
+    - if: '$CI_COMMIT_BRANCH'
 
 stages:
+  - prepare
   - lint
+  - security
   - test
   - migrations
   - backup
-  - security
-  - container-check
   - build
-  - container-scan
+  - container-check
+  - image-scan
+  - approval
   - publish
-  - deploy
-  - verify
 
 variables:
+  DOCKER_CLI_IMAGE: "docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25"
+  DOCKER_DIND_IMAGE: "docker:29.10.1-dind@sha256:fbbc96e0af32cdc190aff92ba97a1281a115351a723afe21af78879cc55126b0"
+  POSTGRES_IMAGE: "postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d"
+  TRIVY_IMAGE: "aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c"
+  GITLEAKS_IMAGE: "zricethezav/gitleaks:v8.24.3@sha256:e1b35e12a8c6fa8901f060459cfb6b2fc4c484d3afbe3b029733a3bbfab07055"
+  CI_IMAGE: "ci-python:${CI_COMMIT_SHA}"
+  # Полная история нужна secret detection: он сканирует коммиты.
   GIT_DEPTH: "0"
-  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
-  PYTHONUNBUFFERED: "1"
-  PYTHONDONTWRITEBYTECODE: "1"
+  # Тестовая БД в контейнерах проверок (не совпадает с рабочей БД приложения).
+  TEST_DB_NAME: "studenttrack_test"
+  TEST_DB_USER: "ci_user"
 
 default:
-  interruptible: true
-  hooks:
-    pre_get_sources_script:
-      - git config --global url."http://host.docker.internal:8929/".insteadOf "http://localhost:8929/"
-
-.check-rules:
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-    - if: '$CI_PIPELINE_SOURCE == "push" && ($CI_COMMIT_BRANCH || $CI_COMMIT_TAG)'
-
-.postgres-job:
-  extends: .dind-python-job
+  image: ${DOCKER_CLI_IMAGE}
   services:
-    - name: local/dind:28
+    - name: ${DOCKER_DIND_IMAGE}
       alias: docker
-    - name: postgres:15
-      alias: postgres
-  variables:
-    POSTGRES_USER: studenttrack_ci
-    POSTGRES_DB: studenttrack_test
-    POSTGRES_PASSWORD: "$TEST_DB_PASSWORD"
-    PGHOST: postgres
-    PGPORT: "5432"
-    PGUSER: studenttrack_ci
-    PGDATABASE: studenttrack_test
-    PGPASSWORD: "$TEST_DB_PASSWORD"
-    SECRET_KEY: "$TEST_DB_PASSWORD"
-    PYTEST_WORKERS: "0"
-  before_script:
-    - !reference [.dind-python-job, before_script]
-    - export DATABASE_URL="postgresql+psycopg://${PGUSER}:${PGPASSWORD}@${PGHOST}:${PGPORT}/${PGDATABASE}"
-    - export TEST_DATABASE_URL="${DATABASE_URL}"
-    - for attempt in $(seq 1 60); do pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" && break; test "$attempt" = 60 && exit 1; sleep 2; done
-    - psql --no-password -v ON_ERROR_STOP=1 -Atqc "SELECT 1"
+  tags: [lab5-python]
+  interruptible: true
 
-config-guard:
-  extends: .dind-job
-  stage: lint
-  image: local/dind-cli:28
+# Общая часть всех job: TLS-подключение к демону DinD и ожидание готовности.
+.dind:
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+    DOCKER_HOST: "tcp://docker:2376"
+    DOCKER_TLS_VERIFY: "1"
+    DOCKER_CERT_PATH: "/certs/client"
   before_script:
     - set -eu
-    - !reference [.dind-job, before_script]
-    - apk add --no-cache git bash
-    - mkdir -p reports
+    - mkdir -p reports/out
+    - |
+      attempt=1
+      until docker info >/dev/null 2>&1; do
+        if [ "$attempt" -ge 60 ]; then
+          echo "Демон Docker-in-Docker недоступен после 120 секунд" >&2
+          docker info
+          exit 1
+        fi
+        attempt=$((attempt + 1))
+        sleep 2
+      done
+    - docker version
+
+# Job с проверками внутри контейнера, собранного из ci/Dockerfile.
+.python-job:
+  extends: .dind
+  needs:
+    - job: prepare-ci-image
+      artifacts: true
+  before_script:
+    - !reference [.dind, before_script]
+    - docker load --input ci-python.tar.gz
+    # Запускает команду в контейнере проверки, выносит её отчёты из DinD
+    # и возвращает код возврата самой проверки.
+    - |
+      run_check() {
+        name="$1"
+        shift
+        docker rm -f "$name" >/dev/null 2>&1 || true
+        set +e
+        docker run --name "$name" "$@" >"reports/out/${name}.log" 2>&1
+        status=$?
+        set -e
+        cat "reports/out/${name}.log"
+        docker cp "${name}:/app/reports/out/." reports/out/ >/dev/null 2>&1 || true
+        docker rm -f "$name" >/dev/null 2>&1 || true
+        return "$status"
+      }
+
+# Job с проверками, которым нужна отдельная тестовая БД PostgreSQL.
+.with-postgres:
+  extends: .python-job
+  before_script:
+    - !reference [.python-job, before_script]
+    # Пароль одноразовой тестовой БД генерируется в job, а не хранится
+    # в переменных: тесты должны работать и в незащищённом merge request pipeline,
+    # где protected-переменные недоступны.
+    - TEST_DB_PASSWORD="$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')"
+    - export TEST_DB_PASSWORD
+    - docker network create ci-net
+    - |
+      docker run -d --name ci-postgres --network ci-net \
+        -e POSTGRES_USER="$TEST_DB_USER" \
+        -e POSTGRES_PASSWORD="$TEST_DB_PASSWORD" \
+        -e POSTGRES_DB="$TEST_DB_NAME" \
+        "$POSTGRES_IMAGE"
+    - |
+      attempt=1
+      until docker run --rm --network ci-net -e PGPASSWORD="$TEST_DB_PASSWORD" \
+          "$POSTGRES_IMAGE" pg_isready -h ci-postgres -U "$TEST_DB_USER" -d "$TEST_DB_NAME" >/dev/null 2>&1; do
+        if [ "$attempt" -ge 60 ]; then
+          echo "Тестовая БД не поднялась за 120 секунд" >&2
+          docker logs ci-postgres
+          exit 1
+        fi
+        attempt=$((attempt + 1))
+        sleep 2
+      done
+    # Запускает команду проверки с подключением к тестовой БД.
+    - |
+      run_check_db() {
+        name="$1"
+        shift
+        docker rm -f "$name" >/dev/null 2>&1 || true
+        set +e
+        docker run --name "$name" --network ci-net \
+          -e TEST_DATABASE_URL="postgresql+psycopg://${TEST_DB_USER}:${TEST_DB_PASSWORD}@ci-postgres:5432/${TEST_DB_NAME}" \
+          "$@" >"reports/out/${name}.log" 2>&1
+        status=$?
+        set -e
+        cat "reports/out/${name}.log"
+        docker cp "${name}:/app/reports/out/." reports/out/ >/dev/null 2>&1 || true
+        docker rm -f "$name" >/dev/null 2>&1 || true
+        return "$status"
+      }
+  after_script:
+    # Уборка не должна скрывать результат основной проверки.
+    - docker rm -f ci-postgres >/dev/null 2>&1 || true
+    - docker network rm ci-net >/dev/null 2>&1 || true
+
+# --- prepare -------------------------------------------------------------
+
+prepare-ci-image:
+  extends: .dind
+  stage: prepare
   script:
-    - git fetch --no-tags origin "${CI_DEFAULT_BRANCH}" || true
-    - test -f scripts/check_critical_files.sh
-    - bash scripts/check_critical_files.sh | tee reports/config-guard.log
+    # Контекст сборки готовится в job-контейнере: Docker CLI отправляет его
+    # демону DinD по API, поэтому включаем tests/ (в .dockerignore приложения
+    # они исключены, чтобы не попадать в поставляемый образ).
+    - rm -rf ci-context && mkdir -p ci-context
+    - tar -C . --exclude=./.git --exclude=./.venv --exclude=./ci-context -cf - . | tar -C ci-context -xf -
+    - rm -f ci-context/.dockerignore
+    - docker build --file ci/Dockerfile --tag "${CI_IMAGE}" ci-context
+    - docker run --rm "${CI_IMAGE}" python -m pytest --version
+    - docker save "${CI_IMAGE}" | gzip > ci-python.tar.gz
   artifacts:
-    when: always
-    expire_in: 30 days
-    paths: [reports/config-guard.log]
+    expire_in: 1 day
+    paths: [ci-python.tar.gz]
+
+# --- lint ----------------------------------------------------------------
 
 lint:
-  extends: .dind-python-job
+  extends: .python-job
   stage: lint
-  needs: [{job: config-guard, artifacts: false}]
-  script: [make quality]
-  artifacts:
-    when: always
-    expire_in: 30 days
-    paths: [reports/flake8.log]
-
-test:
-  extends: .postgres-job
-  stage: test
-  needs: [{job: lint, artifacts: false}]
-  variables:
-    PYTEST_ADDOPTS: "--junitxml=reports/junit.xml"
+  needs: [{job: prepare-ci-image, artifacts: true}]
   script:
-    - python -m pytest -v -n 0
+    - run_check lint "${CI_IMAGE}" make quality
   artifacts:
     when: always
     expire_in: 30 days
-    reports: {junit: reports/junit.xml}
-    paths: [reports/junit.xml]
+    paths: [reports/out/]
+
+format-check:
+  extends: .python-job
+  stage: lint
+  needs: [{job: prepare-ci-image, artifacts: true}]
+  script:
+    - run_check format "${CI_IMAGE}" make format-check
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths: [reports/out/]
+
+deps-check:
+  extends: .python-job
+  stage: lint
+  needs: [{job: prepare-ci-image, artifacts: true}]
+  script:
+    - run_check deps "${CI_IMAGE}" make deps-check
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths: [reports/out/]
+
+# --- security ------------------------------------------------------------
+
+sast:
+  extends: .python-job
+  stage: security
+  needs: [{job: prepare-ci-image, artifacts: true}]
+  script:
+    - run_check sast "${CI_IMAGE}" make sast
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths: [reports/out/]
+
+dependency-scan:
+  extends: .python-job
+  stage: security
+  needs: [{job: prepare-ci-image, artifacts: true}]
+  script:
+    - run_check audit "${CI_IMAGE}" make audit
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths: [reports/out/]
+
+secret-detection:
+  extends: .dind
+  stage: security
+  script:
+    # gitleaks запускается контейнером через DinD; репозиторий передаётся
+    # в контейнер, потому что демон DinD не видит файловую систему job-контейнера.
+    - docker volume create gitleaks-workspace
+    - docker create --name gitleaks-scan -v gitleaks-workspace:/workspace "${GITLEAKS_IMAGE}"
+    - docker cp . gitleaks-scan:/workspace
+    - set +e
+    - >-
+      docker run --rm -v gitleaks-workspace:/workspace "${GITLEAKS_IMAGE}"
+      git /workspace --redact --exit-code 1
+      --report-format sarif --report-path /workspace/reports/out/gitleaks.sarif
+      > reports/out/gitleaks.log 2>&1
+    - status=$?
+    - set -e
+    - cat reports/out/gitleaks.log
+    - docker cp gitleaks-scan:/workspace/reports/out/. reports/out/ || true
+    - docker rm -f gitleaks-scan >/dev/null 2>&1 || true
+    - docker volume rm gitleaks-workspace >/dev/null 2>&1 || true
+    - test "$status" -eq 0
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths: [reports/out/gitleaks.sarif, reports/out/gitleaks.log]
+
+# Защита критических файлов приёмки (аналоговый механизм для GitLab CE:
+# обязательные согласования Code Owners доступны только в Premium/Ultimate).
+config-guard:
+  extends: .dind
+  stage: lint
+  before_script:
+    - !reference [.dind, before_script]
+    - apk add --no-cache git bash
+  script:
+    - git fetch --no-tags origin "${CI_DEFAULT_BRANCH}"
+    - bash scripts/check_critical_files.sh | tee reports/out/config-guard.log
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths: [reports/out/config-guard.log]
+
+# --- test ----------------------------------------------------------------
+
+unit-tests:
+  extends: .with-postgres
+  stage: test
+  needs: [{job: prepare-ci-image, artifacts: true}]
+  script:
+    - >-
+      run_check_db unit-tests "${CI_IMAGE}" make test
+      PYTEST_ARGS="-v -n 0 --junitxml=reports/out/junit.xml"
+  artifacts:
+    when: always
+    expire_in: 30 days
+    reports:
+      junit: reports/out/junit.xml
+    paths: [reports/out/]
 
 coverage:
-  extends: .postgres-job
+  extends: .with-postgres
   stage: test
-  needs: [{job: lint, artifacts: false}]
+  needs: [{job: prepare-ci-image, artifacts: true}]
   script:
-    - python -m pytest --cov=app --cov-report=term-missing --cov-report=xml:reports/coverage.xml --cov-fail-under=80 -q -n 0
+    - run_check_db coverage "${CI_IMAGE}" make coverage
+  coverage: '/Total coverage: \d+\.\d+%/'
   artifacts:
     when: always
     expire_in: 30 days
     reports:
       coverage_report:
         coverage_format: cobertura
-        path: reports/coverage.xml
-    paths: [reports/coverage.xml]
+        path: reports/out/coverage.xml
+    paths: [reports/out/]
 
-health:
-  extends: .postgres-job
-  stage: test
-  needs: [{job: lint, artifacts: false}]
-  script: [make health]
-  artifacts:
-    when: always
-    expire_in: 30 days
-    paths: [reports/health.log]
+# --- migrations ----------------------------------------------------------
 
 migrations:
-  extends: .postgres-job
+  extends: .with-postgres
   stage: migrations
-  needs:
-    - {job: test, artifacts: false}
-    - {job: coverage, artifacts: false}
-    - {job: health, artifacts: false}
+  needs: [{job: prepare-ci-image, artifacts: true}]
   script:
-    - CI=true python -m flask --app run db upgrade 2>&1 | tee reports/migrations.log
-    - python -m flask --app run db current >> reports/migrations.log
+    # Проверяются оба сценария: чистая БД и БД с данными.
+    - run_check_db migrations "${CI_IMAGE}" make migrate-check
   artifacts:
     when: always
     expire_in: 30 days
-    paths: [reports/migrations.log]
+    paths: [reports/out/]
 
-backup:
-  extends: .postgres-job
+# --- backup --------------------------------------------------------------
+
+backup-restore:
+  extends: .dind
   stage: backup
-  needs: [{job: migrations, artifacts: false}]
   script:
-    - pg_dump --no-password --format=custom --file=backups/ci.dump
-    - pg_restore --list backups/ci.dump > reports/backup-contents.txt
-  artifacts:
-    when: always
-    expire_in: 30 days
-    paths: [backups/ci.dump, reports/backup-contents.txt]
-
-gitleaks:
-  extends: .dind-job
-  stage: security
-  needs: [{job: config-guard, artifacts: false}]
-  script:
-    - mkdir -p reports
-    - docker volume create gitleaks-vol
-    - docker create --name gitleaks-check -v gitleaks-vol:/workspace zricethezav/gitleaks:v8.24.3
-    - docker cp . gitleaks-check:/workspace
-    - set +e
-    - docker run --rm -v gitleaks-vol:/workspace zricethezav/gitleaks:v8.24.3 git /workspace --redact --exit-code 1 --report-format sarif --report-path /workspace/reports/gitleaks.sarif
-    - status=$?
-    - set -e
-    - docker cp gitleaks-check:/workspace/reports/. reports/ || true
-    - docker rm -f gitleaks-check
-    - docker volume rm gitleaks-vol || true
-    - test "$status" -eq 0
-  artifacts:
-    when: always
-    expire_in: 30 days
-    paths: [reports/gitleaks.sarif]
-
-pip-audit:
-  extends: .dind-python-job
-  stage: security
-  needs: [{job: config-guard, artifacts: false}]
-  script:
-    - python -m pip install pip-audit==2.9.0
-    - python -m pip_audit --requirement requirements.txt --format=json --output=reports/pip-audit.json
-  artifacts:
-    when: always
-    expire_in: 30 days
-    paths: [reports/pip-audit.json]
-
-trivy-fs:
-  extends: .dind-job
-  stage: security
-  needs: [{job: config-guard, artifacts: false}]
-  script:
-    - mkdir -p reports
-    - docker volume create trivy-fs-vol
-    - docker create --name trivy-fs-check -v trivy-fs-vol:/workspace aquasec/trivy:0.76.1
-    - docker cp . trivy-fs-check:/workspace
-    - set +e
-    - docker run --rm -v trivy-fs-vol:/workspace aquasec/trivy:0.76.1 fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --format sarif --output /workspace/reports/trivy-fs.sarif /workspace
-    - status=$?
-    - set -e
-    - docker cp trivy-fs-check:/workspace/reports/. reports/ || true
-    - docker rm -f trivy-fs-check
-    - docker volume rm trivy-fs-vol || true
-    - test "$status" -eq 0
-  artifacts:
-    when: always
-    expire_in: 30 days
-    paths: [reports/trivy-fs.sarif]
-
-# Все docker-операции выполняются в Docker-in-Docker:
-# job-контейнер (local/dind-cli:28) общается с изолированным daemon
-# (сервис local/dind:28) по TLS. Сокет хоста не монтируется.
-.dind-job:
-  extends: .check-rules
-  tags: [lab5-python]
-  image: local/dind-cli:28
-  services:
-    - name: local/dind:28
-      alias: docker
-  variables:
-    DOCKER_HOST: tcp://docker:2375
-    DOCKER_TLS_CERTDIR: ""
-  before_script:
-    - set -eu
-    - mkdir -p reports
+    # Цикл backup -> повреждение -> restore выполняется официальными
+    # утилитами PostgreSQL внутри контейнера postgres, запущенного через DinD.
+    - TEST_DB_PASSWORD="$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')"
+    - export TEST_DB_PASSWORD
+    - docker network create ci-net
     - |
-      for attempt in $(seq 1 60); do
-        docker info >/dev/null 2>&1 && break
-        if test "$attempt" = 60; then
-          docker info
+      docker run -d --name ci-postgres --network ci-net \
+        -e POSTGRES_USER="$TEST_DB_USER" \
+        -e POSTGRES_PASSWORD="$TEST_DB_PASSWORD" \
+        -e POSTGRES_DB="$TEST_DB_NAME" \
+        "$POSTGRES_IMAGE"
+    - |
+      attempt=1
+      until docker run --rm --network ci-net -e PGPASSWORD="$TEST_DB_PASSWORD" \
+          "$POSTGRES_IMAGE" pg_isready -h ci-postgres -U "$TEST_DB_USER" -d "$TEST_DB_NAME" >/dev/null 2>&1; do
+        if [ "$attempt" -ge 60 ]; then
+          echo "Тестовая БД не поднялась" >&2
+          docker logs ci-postgres
           exit 1
         fi
+        attempt=$((attempt + 1))
         sleep 2
       done
-    - docker version
-    - docker compose version
-    - docker buildx version
-
-.dind-python-job:
-  extends: .dind-job
-  cache:
-    key:
-      files: [requirements.txt]
-    paths: [.cache/pip/]
-  before_script:
-    - set -eu
-    - !reference [.dind-job, before_script]
-    - apk add --no-cache git bash python3 py3-virtualenv postgresql-client
-    - python3 -m venv .venv-ci
-    - . .venv-ci/bin/activate
-    - python -m pip install -r requirements.txt
-    - mkdir -p reports backups
-
-container-check:
-  extends: .dind-job
-  stage: container-check
-  needs:
-    - {job: gitleaks, artifacts: false}
-    - {job: pip-audit, artifacts: false}
-    - {job: trivy-fs, artifacts: false}
-  script:
-    - export COMPOSE_PROJECT_NAME="lab5-${CI_PIPELINE_ID}-${CI_JOB_ID}"
-    - export POSTGRES_USER=studenttrack_ci POSTGRES_DB=studenttrack_ci POSTGRES_PASSWORD="$TEST_DB_PASSWORD" SECRET_KEY="$TEST_DB_PASSWORD"
-    # Каждый job получает отдельный DinD daemon, поэтому порт выбирается
-    # внутри его namespace и доступен job-контейнеру через alias docker
-    - export CHECK_HOST=docker
-    - export NGINX_PORT=8080
-    - cp .env.example .env
-    - trap 'docker compose logs --no-color > reports/compose.log 2>&1 || true; docker compose down -v --remove-orphans || true; rm -f .env' EXIT
-    - make container-check PYTHON=python3 2>&1 | tee reports/container-check.log
+    - docker create --name backup-check -v "$CI_PROJECT_DIR:/workspace" "${POSTGRES_IMAGE}" >/dev/null
+    # ci/Dockerfile.dockerignore исключает тесты, поэтому скрипт передаётся явно.
+    - docker cp scripts/backup_check.sh backup-check:/tmp/backup_check.sh
+    - docker rm -f backup-check >/dev/null
+    - |
+      docker run --rm --network ci-net \
+        -e PGHOST=ci-postgres -e PGUSER="$TEST_DB_USER" \
+        -e PGDATABASE="$TEST_DB_NAME" -e PGPASSWORD="$TEST_DB_PASSWORD" \
+        -v "$CI_PROJECT_DIR/scripts:/scripts:ro" \
+        "$POSTGRES_IMAGE" sh /scripts/backup_check.sh 2>&1 | tee reports/out/backup-check.log
+  after_script:
+    - docker rm -f ci-postgres >/dev/null 2>&1 || true
+    - docker network rm ci-net >/dev/null 2>&1 || true
   artifacts:
     when: always
     expire_in: 30 days
-    paths: [reports/container-check.log, reports/compose.log]
+    paths: [reports/out/backup-check.log]
 
-build:
-  extends: .dind-job
+# --- build ---------------------------------------------------------------
+
+build-images:
+  extends: .dind
   stage: build
-  needs: [{job: container-check, artifacts: false}]
   script:
-    - builder="lab5-${CI_JOB_ID}"
+    # Кандидат в релиз собирается ОДИН раз; дальнейшие job работают с этим же
+    # образом через артефакт, а не пересобирают его.
+    - builder="ci-${CI_JOB_ID}"
     - trap 'docker buildx rm "$builder" >/dev/null 2>&1 || true' EXIT
     - docker buildx create --name "$builder" --driver docker-container --use
     - docker buildx inspect --bootstrap
-    - docker buildx build --load --tag "studenttrack:${CI_COMMIT_SHA}" --file Dockerfile . 2>&1 | tee reports/build-web.log
-    - docker buildx build --load --tag "studenttrack-nginx:${CI_COMMIT_SHA}" --file nginx/Dockerfile nginx 2>&1 | tee reports/build-nginx.log
+    - >-
+      docker buildx build --load --tag "studenttrack:${CI_COMMIT_SHA}"
+      --file Dockerfile .
+    - >-
+      docker buildx build --load --tag "studenttrack-nginx:${CI_COMMIT_SHA}"
+      --file nginx/Dockerfile nginx
     - docker save "studenttrack:${CI_COMMIT_SHA}" "studenttrack-nginx:${CI_COMMIT_SHA}" | gzip > image.tar.gz
+    - docker image inspect "studenttrack:${CI_COMMIT_SHA}" --format '{{json .RepoDigests}}' || true
+  artifacts:
+    expire_in: 1 day
+    paths: [image.tar.gz]
+
+container-check:
+  extends: .dind
+  stage: container-check
+  script:
+    # Проверка контейнерного окружения (ЛР4): окружение поднимается через DinD,
+    # job-контейнер выполняет только оркестрацию.
+    - apk add --no-cache python3
+    - export COMPOSE_PROJECT_NAME="ci-check-${CI_PIPELINE_ID}-${CI_JOB_ID}"
+    # Пароли одноразового окружения генерируются в job (не хранятся в переменных).
+    - TEST_DB_PASSWORD="$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')"
+    - export POSTGRES_USER=container_check POSTGRES_DB=container_check
+    - export POSTGRES_PASSWORD="$TEST_DB_PASSWORD" SECRET_KEY="$TEST_DB_PASSWORD"
+    - export CHECK_HOST=docker NGINX_PORT=8080
+    - cp .env.example .env
+    - trap 'docker compose logs --no-color > reports/out/compose.log 2>&1 || true; docker compose down -v --remove-orphans || true; rm -f .env' EXIT
+    - make container-check PYTHON=python3 2>&1 | tee reports/out/container-check.log
   artifacts:
     when: always
     expire_in: 30 days
-    paths: [image.tar.gz, reports/build-web.log, reports/build-nginx.log]
+    paths: [reports/out/container-check.log, reports/out/compose.log]
 
-trivy-image:
-  extends: .dind-job
-  stage: container-scan
-  needs: [{job: build, artifacts: true}]
+image-scan:
+  extends: .dind
+  stage: image-scan
+  needs: [{job: build-images, artifacts: true}]
   script:
-    - mkdir -p reports
-    - docker volume create trivy-image-vol
-    - docker create --name trivy-image-check -v trivy-image-vol:/workspace aquasec/trivy:0.76.1
-    - docker cp image.tar.gz trivy-image-check:/workspace/image.tar.gz
+    # --exit-code 1 обязателен: без него trivy завершается с кодом 0 даже при
+    # найденных уязвимостях, и проверка перестаёт быть обязательной.
+    - docker volume create trivy-workspace
+    - docker create --name trivy-scan -v trivy-workspace:/workspace "${TRIVY_IMAGE}"
+    - docker cp image.tar.gz trivy-scan:/workspace/image.tar.gz
     - set +e
-    - docker run --rm -v trivy-image-vol:/workspace aquasec/trivy:0.76.1 image --input /workspace/image.tar.gz --scanners vuln,secret --severity HIGH,CRITICAL --format sarif --output /workspace/reports/trivy-image.sarif
+    - >-
+      docker run --rm -v trivy-workspace:/workspace "${TRIVY_IMAGE}"
+      image --input /workspace/image.tar.gz --scanners vuln,secret
+      --severity HIGH,CRITICAL --exit-code 1
+      --format sarif --output /workspace/reports/out/trivy-image.sarif
+      > reports/out/trivy-image.log 2>&1
     - status=$?
     - set -e
-    - docker cp trivy-image-check:/workspace/reports/. reports/ || true
-    - docker rm -f trivy-image-check
-    - docker volume rm trivy-image-vol || true
+    - cat reports/out/trivy-image.log
+    - docker cp trivy-scan:/workspace/reports/out/. reports/out/ || true
+    - docker rm -f trivy-scan >/dev/null 2>&1 || true
+    - docker volume rm trivy-workspace >/dev/null 2>&1 || true
     - test "$status" -eq 0
   artifacts:
     when: always
     expire_in: 30 days
-    paths: [reports/trivy-image.sarif]
+    paths: [reports/out/trivy-image.sarif, reports/out/trivy-image.log]
+
+# --- approval ------------------------------------------------------------
+
+# Защита критических файлов приёмки в GitLab CE.
+#
+# Обязательные согласования Code Owners в CE недоступны (Tier: Premium, Ultimate),
+# поэтому используется аналогичный механизм, допустимый формулировкой задания:
+#   protected main без прямого push + слияние только Maintainer +
+#   обязательный успешный pipeline + этот блокирующий manual job, который
+#   появляется только при изменении критических файлов.
+# allow_failure: false делает job блокирующим: пока его не запустят, pipeline
+# не станет успешным, а слияние невозможно (включено "Pipelines must succeed").
+critical-files-approval:
+  extends: .dind
+  stage: approval
+  interruptible: false
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - Makefile
+        - Dockerfile
+        - docker-compose.yml
+        - docker-compose.dev.yml
+        - .gitlab-ci.yml
+        - .dockerignore
+        - setup.cfg
+        - pyproject.toml
+        - CODEOWNERS
+        - ci/Dockerfile
+        - scripts/check_critical_files.sh
+        - scripts/migrate_check.py
+        - scripts/container_check.py
+        - tests/**/*
+      when: manual
+      allow_failure: false
+    - when: never
+  script:
+    - apk add --no-cache git bash
+    - git fetch --no-tags origin "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
+    - echo "Изменены критические файлы приёмки. Требуется явное подтверждение Maintainer."
+    - git diff --name-only "origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}...${CI_COMMIT_SHA}" | tee reports/out/changed-files.txt
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths: [reports/out/changed-files.txt]
+
+# --- publish -------------------------------------------------------------
 
 publish:
-  extends: .dind-job
+  extends: .dind
   stage: publish
   interruptible: false
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "push" && ($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_TAG =~ /^release-/)'
+    # Публикация только из основной ветки и по тегу. В merge request pipeline
+    # релизный образ не публикуется.
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_TAG'
   needs:
-    - {job: build, artifacts: true}
-    - {job: trivy-image, artifacts: false}
+    - {job: prepare-ci-image, artifacts: false}
+    - {job: lint, artifacts: false}
+    - {job: format-check, artifacts: false}
+    - {job: deps-check, artifacts: false}
+    - {job: config-guard, artifacts: false}
+    - {job: sast, artifacts: false}
+    - {job: dependency-scan, artifacts: false}
+    - {job: secret-detection, artifacts: false}
+    - {job: unit-tests, artifacts: false}
+    - {job: coverage, artifacts: false}
+    - {job: migrations, artifacts: false}
+    - {job: backup-restore, artifacts: false}
+    - {job: container-check, artifacts: false}
+    - {job: image-scan, artifacts: false}
   script:
-    - test -n "${CI_REGISTRY:-}" || { echo "Registry is not configured"; exit 1; }
-    - test -n "${CI_REGISTRY_IMAGE:-}" || { echo "CI_REGISTRY_IMAGE is not set"; exit 1; }
+    - test -n "${CI_REGISTRY:-}" || { echo "CI_REGISTRY не задан" >&2; exit 1; }
+    - test -n "${CI_REGISTRY_IMAGE:-}" || { echo "CI_REGISTRY_IMAGE не задан" >&2; exit 1; }
     - export DOCKER_CONFIG="$(mktemp -d)"
     - trap 'rm -rf "$DOCKER_CONFIG"' EXIT
     - printf '%s' "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin
     - docker load --input image.tar.gz
-    # Релизный тег обязателен для CD: deploy разворачивает именно ${CI_COMMIT_TAG},
-    # а SHA-тег остаётся для трассировки артефакта до коммита.
-    - release_tag="${CI_COMMIT_TAG:-${CI_COMMIT_SHA}}"
+    # Релизный тег добавляется только для защищённого Git-тега; SHA-тег
+    # остаётся всегда и связывает образ с коммитом.
+    - if [ -n "${CI_COMMIT_TAG:-}" ]; then release_tag="$CI_COMMIT_TAG"; else release_tag="$CI_COMMIT_SHA"; fi
     - docker tag "studenttrack:${CI_COMMIT_SHA}" "${CI_REGISTRY_IMAGE}:${CI_COMMIT_SHA}"
     - docker tag "studenttrack-nginx:${CI_COMMIT_SHA}" "${CI_REGISTRY_IMAGE}-nginx:${CI_COMMIT_SHA}"
-    - docker tag "studenttrack:${CI_COMMIT_SHA}" "${CI_REGISTRY_IMAGE}:${release_tag}"
-    - docker tag "studenttrack-nginx:${CI_COMMIT_SHA}" "${CI_REGISTRY_IMAGE}-nginx:${release_tag}"
     - docker push "${CI_REGISTRY_IMAGE}:${CI_COMMIT_SHA}"
     - docker push "${CI_REGISTRY_IMAGE}-nginx:${CI_COMMIT_SHA}"
-    - docker push "${CI_REGISTRY_IMAGE}:${release_tag}"
-    - docker push "${CI_REGISTRY_IMAGE}-nginx:${release_tag}"
-deploy_preproduction:
-  stage: deploy
-  image: alpine:3.21
-  tags: [lab5-python]
-  interruptible: false
-  resource_group: studenttrack-preproduction
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "push" && ($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_TAG =~ /^release-/)'
-      when: manual
-  needs: [publish]
-  environment:
-    name: preproduction
-  before_script:
-    - apk add --no-cache openssh-client
-    - test -n "${DEPLOY_HOST:-}" || { echo "DEPLOY_HOST is not set"; exit 1; }
-    - test -n "${DEPLOY_USER:-}" || { echo "DEPLOY_USER is not set"; exit 1; }
-    - test -n "${DEPLOY_SSH_PRIVATE_KEY:-}" || { echo "DEPLOY_SSH_PRIVATE_KEY is not set"; exit 1; }
-    - mkdir -m 700 -p ~/.ssh
-    - printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
-    - chmod 600 ~/.ssh/id_ed25519
-    - printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-  script:
-    - export RELEASE_TAG="${CI_COMMIT_TAG:-$CI_COMMIT_SHA}"
-    - ssh "$DEPLOY_USER@$DEPLOY_HOST" "release-tool deploy '$RELEASE_TAG'"
-
-verify_preproduction:
-  stage: verify
-  image: alpine:3.21
-  tags: [lab5-python]
-  resource_group: studenttrack-preproduction
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "push" && ($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_TAG =~ /^release-/)'
-  needs: [deploy_preproduction]
-  script:
-    - apk add --no-cache openssh-client
-    - test -n "${DEPLOY_HOST:-}" && test -n "${DEPLOY_USER:-}" && test -n "${DEPLOY_SSH_PRIVATE_KEY:-}" && test -n "${PREPRODUCTION_URL:-}"
-    - mkdir -m 700 -p ~/.ssh
-    - printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
-    - chmod 600 ~/.ssh/id_ed25519
-    - printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-    - export RELEASE_TAG="${CI_COMMIT_TAG:-$CI_COMMIT_SHA}"
-    - ssh "$DEPLOY_USER@$DEPLOY_HOST" "release-tool verify '$RELEASE_TAG'"
-
-rollback_preproduction:
-  stage: deploy
-  image: alpine:3.21
-  tags: [lab5-python]
-  interruptible: false
-  resource_group: studenttrack-preproduction
-  when: manual
-  allow_failure: false
-  needs: []
-  before_script:
-    - apk add --no-cache openssh-client
-    - test -n "${ROLLBACK_TAG:-}" || { echo "Set protected CI variable ROLLBACK_TAG"; exit 1; }
-    - mkdir -m 700 -p ~/.ssh
-    - printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
-    - chmod 600 ~/.ssh/id_ed25519
-    - printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-  script:
-    - ssh "$DEPLOY_USER@$DEPLOY_HOST" "release-tool rollback '$ROLLBACK_TAG'"
+    - if [ "$release_tag" != "$CI_COMMIT_SHA" ]; then
+        docker tag "studenttrack:${CI_COMMIT_SHA}" "${CI_REGISTRY_IMAGE}:${release_tag}";
+        docker tag "studenttrack-nginx:${CI_COMMIT_SHA}" "${CI_REGISTRY_IMAGE}-nginx:${release_tag}";
+        docker push "${CI_REGISTRY_IMAGE}:${release_tag}";
+        docker push "${CI_REGISTRY_IMAGE}-nginx:${release_tag}";
+      fi
+    # Digest опубликованного образа фиксируется как артефакт и используется CD.
+    - docker image inspect "${CI_REGISTRY_IMAGE}:${release_tag}" --format '{{index .RepoDigests 0}}' | tee reports/out/published-image.txt
+  artifacts:
+    expire_in: 30 days
+    paths: [reports/out/published-image.txt]

@@ -1,4 +1,4 @@
-.PHONY: setup run test quality format-check sast deps-check health verify coverage mutation
+.PHONY: setup run test quality format-check sast deps-check audit health verify coverage mutation
 .PHONY: migrate backup restore up down dev-db container-check release-checks
 .PHONY: migrate-check backup-check
 
@@ -19,7 +19,7 @@ run:
 
 test:
 	@echo "Running tests..."
-	$(PYTHON) -m pytest $(PYTEST_ARGS)
+	$(PYTHON) -m pytest $(PYTEST_ARGS) --junitxml=reports/out/junit.xml
 	@echo "Tests completed successfully."
 
 quality:
@@ -42,12 +42,20 @@ deps-check:
 	$(PYTHON) scripts/check_deps.py
 	@echo "Dependency check completed successfully."
 
+# Dependency Scanning: известные уязвимости в закреплённых зависимостях.
+# Требует доступа к индексу пакетов (в CI он есть).
+audit:
+	@echo "Scanning dependencies for known vulnerabilities (pip-audit)..."
+	$(PYTHON) -m pip_audit --requirement requirements.txt --format=columns
+	@echo "Dependency scan completed successfully."
+
 health:
 	$(PYTHON) scripts/verify.py
 
 coverage:
 	@echo "Running coverage..."
-	$(PYTHON) -m pytest --cov=app --cov-report=term-missing --cov-fail-under=80 -q -n 0
+	$(PYTHON) -m pytest --cov=app --cov-report=term-missing \
+		--cov-report=xml:reports/out/coverage.xml --cov-fail-under=80 -q -n 0
 	@echo "Coverage check completed successfully."
 
 mutation:
@@ -56,7 +64,7 @@ mutation:
 	@echo "Mutation testing completed."
 
 # Полный локальный контур: ровно те же команды вызываются в CI.
-verify: deps-check quality format-check sast test coverage health
+verify: deps-check quality format-check sast audit test coverage migrate-check health
 	@echo "Full verification completed successfully."
 
 migrate:

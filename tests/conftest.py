@@ -1,4 +1,5 @@
 import os
+import secrets
 
 import pytest
 from flask_migrate import upgrade
@@ -27,7 +28,9 @@ if not TEST_DATABASE_URL:
 
 class TestConfig(Config):
     TESTING = True
-    SECRET_KEY = "test-secret-key-only-for-tests-32chars"
+    # Ключ подписи сессии генерируется на запуск: в коде нет статического
+    # литерала-секрета, а тесты не зависят от конкретного значения.
+    SECRET_KEY = secrets.token_hex(32)
     SQLALCHEMY_DATABASE_URI = TEST_DATABASE_URL
 
 
