@@ -87,6 +87,14 @@ forbid 'DOCKER_HOST: unix://'
 require '--exit-code 1'
 forbid 'allow_failure: true'
 
+# Код возврата проверки нельзя терять. Два запрещённых приёма:
+#  - канал tee, который возвращает код tee, а не проверки;
+#  - `status=$?` отдельной строкой script: Runner выполняет между строками
+#    служебные команды, и код возврата всегда получается нулевым
+#    (именно так Secret Detection однажды пропустил найденную утечку).
+forbid '\|[[:space:]]*tee[[:space:]]'
+forbid '^[[:space:]]*-[[:space:]]*status=\$\?'
+
 # Публикация зависит от всех обязательных проверок (DAG через needs).
 for required_job in lint format-check deps-check sast dependency-scan secret-detection \
   unit-tests coverage migrations backup-restore container-check image-scan; do

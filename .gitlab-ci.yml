@@ -236,24 +236,35 @@ secret-detection:
   extends: .dind
   stage: security
   script:
-    # gitleaks запускается контейнером через DinD; репозиторий передаётся
-    # в контейнер, потому что демон DinD не видит файловую систему job-контейнера.
-    - docker volume create gitleaks-workspace
-    - docker create --name gitleaks-scan -v gitleaks-workspace:/workspace "${GITLEAKS_IMAGE}"
-    - docker cp . gitleaks-scan:/workspace
-    - set +e
-    - >-
-      docker run --rm -v gitleaks-workspace:/workspace "${GITLEAKS_IMAGE}"
-      git /workspace --redact --exit-code 1
-      --report-format sarif --report-path /workspace/reports/out/gitleaks.sarif
-      > reports/out/gitleaks.log 2>&1
-    - status=$?
-    - set -e
-    - cat reports/out/gitleaks.log
-    - docker cp gitleaks-scan:/workspace/reports/out/. reports/out/ || true
-    - docker rm -f gitleaks-scan >/dev/null 2>&1 || true
-    - docker volume rm gitleaks-workspace >/dev/null 2>&1 || true
-    - test "$status" -eq 0
+    # Все шаги в одном shell-блоке: код возврата сканера нельзя терять между
+    # отдельными строками script — Runner выполняет между ними служебные команды,
+    # и `status=$?` отдельной строкой всегда получает 0.
+    - |
+      # gitleaks запускается контейнером через DinD; репозиторий передаётся
+      # в контейнер, потому что демон DinD не видит файловую систему job-контейнера.
+      docker volume create gitleaks-workspace
+      docker create --name gitleaks-scan -v gitleaks-workspace:/workspace "${GITLEAKS_IMAGE}"
+      docker cp . gitleaks-scan:/workspace
+
+      set +e
+      docker run --rm -v gitleaks-workspace:/workspace "${GITLEAKS_IMAGE}" \
+        git /workspace --redact --exit-code 1 \
+        --report-format sarif --report-path /workspace/reports/out/gitleaks.sarif \
+        > reports/out/gitleaks.log 2>&1
+      status=$?
+      set -e
+
+      cat reports/out/gitleaks.log
+      docker cp gitleaks-scan:/workspace/reports/out/. reports/out/ || true
+      docker rm -f gitleaks-scan >/dev/null 2>&1 || true
+      docker volume rm gitleaks-workspace >/dev/null 2>&1 || true
+
+      # Проверяется не только код возврата, но и фактический результат сканера.
+      if grep -Eq 'leaks found: [1-9]' reports/out/gitleaks.log; then
+        echo "Secret Detection обнаружил утечки" >&2
+        exit 1
+      fi
+      test "$status" -eq 0
   artifacts:
     when: always
     expire_in: 30 days
@@ -269,7 +280,15 @@ config-guard:
     - apk add --no-cache git bash
   script:
     - git fetch --no-tags origin "${CI_DEFAULT_BRANCH}"
-    - bash scripts/check_critical_files.sh | tee reports/out/config-guard.log
+    - |
+      # Канал tee маскировал бы код возврата проверки, поэтому результат
+      # фиксируется в файл и код возврата проверяется явно.
+      set +e
+      bash scripts/check_critical_files.sh > reports/out/config-guard.log 2>&1
+      status=$?
+      set -e
+      cat reports/out/config-guard.log
+      test "$status" -eq 0
   artifacts:
     when: always
     expire_in: 30 days
@@ -356,11 +375,17 @@ backup-restore:
     - docker cp scripts/backup_check.sh backup-check:/tmp/backup_check.sh
     - docker rm -f backup-check >/dev/null
     - |
+      # Канал tee маскировал бы код возврата проверки.
+      set +e
       docker run --rm --network ci-net \
         -e PGHOST=ci-postgres -e PGUSER="$TEST_DB_USER" \
         -e PGDATABASE="$TEST_DB_NAME" -e PGPASSWORD="$TEST_DB_PASSWORD" \
         -v "$CI_PROJECT_DIR/scripts:/scripts:ro" \
-        "$POSTGRES_IMAGE" sh /scripts/backup_check.sh 2>&1 | tee reports/out/backup-check.log
+        "$POSTGRES_IMAGE" sh /scripts/backup_check.sh > reports/out/backup-check.log 2>&1
+      status=$?
+      set -e
+      cat reports/out/backup-check.log
+      test "$status" -eq 0
   after_script:
     - docker rm -f ci-postgres >/dev/null 2>&1 || true
     - docker network rm ci-net >/dev/null 2>&1 || true
@@ -379,12 +404,20 @@ build-images:
     # образом через артефакт, а не пересобирают его.
     # Используется `docker build` (а не buildx): при подключении к демону DinD
     # по TLS buildx требует отдельного docker context.
-    - docker build --tag "studenttrack:${CI_COMMIT_SHA}" --file Dockerfile . 2>&1 | tee reports/out/build-web.log
-    - >-
-      docker build --tag "studenttrack-nginx:${CI_COMMIT_SHA}"
-      --file nginx/Dockerfile nginx 2>&1 | tee reports/out/build-nginx.log
-    - docker save "studenttrack:${CI_COMMIT_SHA}" "studenttrack-nginx:${CI_COMMIT_SHA}" | gzip > image.tar.gz
-    - docker image inspect "studenttrack:${CI_COMMIT_SHA}" --format '{{.Id}}' | tee reports/out/image-id.txt
+    # Вывод пишется в файл без канала tee, чтобы код возврата сборки не терялся.
+    - |
+      set -e
+      docker build --tag "studenttrack:${CI_COMMIT_SHA}" --file Dockerfile . \
+        > reports/out/build-web.log 2>&1 || { cat reports/out/build-web.log; exit 1; }
+      cat reports/out/build-web.log
+
+      docker build --tag "studenttrack-nginx:${CI_COMMIT_SHA}" --file nginx/Dockerfile nginx \
+        > reports/out/build-nginx.log 2>&1 || { cat reports/out/build-nginx.log; exit 1; }
+      cat reports/out/build-nginx.log
+
+      docker save "studenttrack:${CI_COMMIT_SHA}" "studenttrack-nginx:${CI_COMMIT_SHA}" | gzip > image.tar.gz
+      docker image inspect "studenttrack:${CI_COMMIT_SHA}" --format '{{.Id}}' > reports/out/image-id.txt
+      cat reports/out/image-id.txt
   artifacts:
     expire_in: 1 day
     paths: [image.tar.gz, reports/out/build-web.log, reports/out/build-nginx.log]
@@ -396,18 +429,26 @@ container-check:
   # окружение. needs: [] не даёт пропустить её при падении build-images.
   needs: []
   script:
-    # Проверка контейнерного окружения (ЛР4): окружение поднимается через DinD,
-    # job-контейнер выполняет только оркестрацию.
-    - apk add --no-cache python3 make
-    - export COMPOSE_PROJECT_NAME="ci-check-${CI_PIPELINE_ID}-${CI_JOB_ID}"
-    # Пароли одноразового окружения генерируются в job (не хранятся в переменных).
-    - TEST_DB_PASSWORD="$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')"
-    - export POSTGRES_USER=container_check POSTGRES_DB=container_check
-    - export POSTGRES_PASSWORD="$TEST_DB_PASSWORD" SECRET_KEY="$TEST_DB_PASSWORD"
-    - export CHECK_HOST=docker NGINX_PORT=8080
-    - cp .env.example .env
-    - trap 'docker compose logs --no-color > reports/out/compose.log 2>&1 || true; docker compose down -v --remove-orphans || true; rm -f .env' EXIT
-    - make container-check PYTHON=python3 2>&1 | tee reports/out/container-check.log
+    - |
+      # Проверка контейнерного окружения (ЛР4): окружение поднимается через DinD,
+      # job-контейнер выполняет только оркестрацию.
+      set -e
+      apk add --no-cache python3 make
+      export COMPOSE_PROJECT_NAME="ci-check-${CI_PIPELINE_ID}-${CI_JOB_ID}"
+      # Пароли одноразового окружения генерируются в job (не хранятся в переменных).
+      TEST_DB_PASSWORD="$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')"
+      export POSTGRES_USER=container_check POSTGRES_DB=container_check
+      export POSTGRES_PASSWORD="$TEST_DB_PASSWORD" SECRET_KEY="$TEST_DB_PASSWORD"
+      export CHECK_HOST=docker NGINX_PORT=8080
+      cp .env.example .env
+      trap 'docker compose logs --no-color > reports/out/compose.log 2>&1 || true; docker compose down -v --remove-orphans || true; rm -f .env' EXIT
+
+      set +e
+      make container-check PYTHON=python3 > reports/out/container-check.log 2>&1
+      status=$?
+      set -e
+      cat reports/out/container-check.log
+      test "$status" -eq 0
   artifacts:
     when: always
     expire_in: 30 days
@@ -418,25 +459,27 @@ image-scan:
   stage: image-scan
   needs: [{job: build-images, artifacts: true}]
   script:
-    # --exit-code 1 обязателен: без него trivy завершается с кодом 0 даже при
-    # найденных уязвимостях, и проверка перестаёт быть обязательной.
-    - docker volume create trivy-workspace
-    - docker create --name trivy-scan -v trivy-workspace:/workspace "${TRIVY_IMAGE}"
-    - docker cp image.tar.gz trivy-scan:/workspace/image.tar.gz
-    - set +e
-    - >-
-      docker run --rm -v trivy-workspace:/workspace "${TRIVY_IMAGE}"
-      image --input /workspace/image.tar.gz --scanners vuln,secret
-      --severity HIGH,CRITICAL --exit-code 1
-      --format sarif --output /workspace/reports/out/trivy-image.sarif
-      > reports/out/trivy-image.log 2>&1
-    - status=$?
-    - set -e
-    - cat reports/out/trivy-image.log
-    - docker cp trivy-scan:/workspace/reports/out/. reports/out/ || true
-    - docker rm -f trivy-scan >/dev/null 2>&1 || true
-    - docker volume rm trivy-workspace >/dev/null 2>&1 || true
-    - test "$status" -eq 0
+    - |
+      # --exit-code 1 обязателен: без него trivy завершается с кодом 0 даже при
+      # найденных уязвимостях, и проверка перестаёт быть обязательной.
+      docker volume create trivy-workspace
+      docker create --name trivy-scan -v trivy-workspace:/workspace "${TRIVY_IMAGE}"
+      docker cp image.tar.gz trivy-scan:/workspace/image.tar.gz
+
+      set +e
+      docker run --rm -v trivy-workspace:/workspace "${TRIVY_IMAGE}" \
+        image --input /workspace/image.tar.gz --scanners vuln,secret \
+        --severity HIGH,CRITICAL --exit-code 1 \
+        --format sarif --output /workspace/reports/out/trivy-image.sarif \
+        > reports/out/trivy-image.log 2>&1
+      status=$?
+      set -e
+
+      cat reports/out/trivy-image.log
+      docker cp trivy-scan:/workspace/reports/out/. reports/out/ || true
+      docker rm -f trivy-scan >/dev/null 2>&1 || true
+      docker volume rm trivy-workspace >/dev/null 2>&1 || true
+      test "$status" -eq 0
   artifacts:
     when: always
     expire_in: 30 days
@@ -481,7 +524,8 @@ critical-files-approval:
     - apk add --no-cache git bash
     - git fetch --no-tags origin "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
     - echo "Изменены критические файлы приёмки. Требуется явное подтверждение Maintainer."
-    - git diff --name-only "origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}...${CI_COMMIT_SHA}" | tee reports/out/changed-files.txt
+    - git diff --name-only "origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}...${CI_COMMIT_SHA}" > reports/out/changed-files.txt
+    - cat reports/out/changed-files.txt
   artifacts:
     when: always
     expire_in: 30 days
@@ -534,7 +578,8 @@ publish:
         docker push "${CI_REGISTRY_IMAGE}-nginx:${release_tag}";
       fi
     # Digest опубликованного образа фиксируется как артефакт и используется CD.
-    - docker image inspect "${CI_REGISTRY_IMAGE}:${release_tag}" --format '{{index .RepoDigests 0}}' | tee reports/out/published-image.txt
+    - docker image inspect "${CI_REGISTRY_IMAGE}:${release_tag}" --format '{{index .RepoDigests 0}}' > reports/out/published-image.txt
+    - cat reports/out/published-image.txt
   artifacts:
     expire_in: 30 days
     paths: [reports/out/published-image.txt]
