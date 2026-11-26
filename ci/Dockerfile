@@ -21,9 +21,10 @@ RUN apt-get update \
 COPY requirements.txt requirements-prod.lock ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Проверки не должны выполняться от root.
+# Проверки не должны выполняться от root. Домашний каталог нужен инструментам,
+# которые пишут кэш в $HOME (например, pip-audit).
 RUN groupadd --system --gid 1000 ci \
-    && useradd --system --uid 1000 --gid ci --no-create-home ci
+    && useradd --system --uid 1000 --gid ci --create-home ci
 
 # Каталог /app должен быть доступен пользователю ci на запись: ruff, pytest
 # и coverage создают рядом с кодом кэш и файлы отчётов.
