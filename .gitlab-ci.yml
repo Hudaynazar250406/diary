@@ -377,25 +377,24 @@ build-images:
   script:
     # Кандидат в релиз собирается ОДИН раз; дальнейшие job работают с этим же
     # образом через артефакт, а не пересобирают его.
-    - builder="ci-${CI_JOB_ID}"
-    - trap 'docker buildx rm "$builder" >/dev/null 2>&1 || true' EXIT
-    - docker buildx create --name "$builder" --driver docker-container --use
-    - docker buildx inspect --bootstrap
+    # Используется `docker build` (а не buildx): при подключении к демону DinD
+    # по TLS buildx требует отдельного docker context.
+    - docker build --tag "studenttrack:${CI_COMMIT_SHA}" --file Dockerfile . 2>&1 | tee reports/out/build-web.log
     - >-
-      docker buildx build --load --tag "studenttrack:${CI_COMMIT_SHA}"
-      --file Dockerfile .
-    - >-
-      docker buildx build --load --tag "studenttrack-nginx:${CI_COMMIT_SHA}"
-      --file nginx/Dockerfile nginx
+      docker build --tag "studenttrack-nginx:${CI_COMMIT_SHA}"
+      --file nginx/Dockerfile nginx 2>&1 | tee reports/out/build-nginx.log
     - docker save "studenttrack:${CI_COMMIT_SHA}" "studenttrack-nginx:${CI_COMMIT_SHA}" | gzip > image.tar.gz
-    - docker image inspect "studenttrack:${CI_COMMIT_SHA}" --format '{{json .RepoDigests}}' || true
+    - docker image inspect "studenttrack:${CI_COMMIT_SHA}" --format '{{.Id}}' | tee reports/out/image-id.txt
   artifacts:
     expire_in: 1 day
-    paths: [image.tar.gz]
+    paths: [image.tar.gz, reports/out/build-web.log, reports/out/build-nginx.log]
 
 container-check:
   extends: .dind
   stage: container-check
+  # Проверка не зависит от сборки релизного образа: она поднимает собственное
+  # окружение. needs: [] не даёт пропустить её при падении build-images.
+  needs: []
   script:
     # Проверка контейнерного окружения (ЛР4): окружение поднимается через DinD,
     # job-контейнер выполняет только оркестрацию.
