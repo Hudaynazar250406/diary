@@ -25,6 +25,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 RUN groupadd --system --gid 1000 ci \
     && useradd --system --uid 1000 --gid ci --no-create-home ci
 
+# Каталог /app должен быть доступен пользователю ci на запись: ruff, pytest
+# и coverage создают рядом с кодом кэш и файлы отчётов.
+RUN chown ci:ci /app
+
 COPY --chown=ci:ci . .
 
 USER ci
