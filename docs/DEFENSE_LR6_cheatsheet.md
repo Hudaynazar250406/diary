@@ -9,6 +9,15 @@
 **Что показать:**
 `make verify` · `make container-check` · pipeline №60 · `curl :8081/version` · `make release-checks` · rollback.
 
+**Порядок запуска и проверки:**
+1. Поднять preprod-сервер: `docker compose -f deploy/target/docker-compose.target.yml --env-file deploy/target/.env up -d`.
+2. Локально: `make verify` → `make container-check` → `make release-checks`.
+3. Запушить тег: `git tag release-X HEAD && git push gitlab refs/tags/release-X`.
+4. Pipeline: `publish` (авто) → нажать `deploy_preproduction` → `verify` (авто).
+5. Проверить: `curl :8081/version` → release-X.
+6. Отказ: `docker stop ...-db-1` → `POST /register 500`.
+7. Откат: `ssh deploy@127.0.0.1 "release-tool rollback release-Y"` → `/version` снова Y.
+
 **13 пунктов методички:**
 1 окружение (8081) · 2 SSH-пользователь deploy · 3 только pull · 4 настройки в .env.deploy · 5 деплой после publish · 6 main/release-*, вручную · 7 4 healthy + smoke · 8 /version · 9 state после успеха · 10 deploy/rollback тега · 11 resource_group · 12 сквозной выпуск · 13 неудачный релиз+откат.
 
