@@ -19,6 +19,7 @@ fail() {
 
 critical_files=(
   .dockerignore
+  .gitleaks.toml
   .gitlab-ci.yml
   CODEOWNERS
   Dockerfile

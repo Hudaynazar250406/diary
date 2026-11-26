@@ -248,7 +248,7 @@ secret-detection:
 
       set +e
       docker run --rm -v gitleaks-workspace:/workspace "${GITLEAKS_IMAGE}" \
-        git /workspace --redact --exit-code 1 \
+        git /workspace --config /workspace/.gitleaks.toml --redact --exit-code 1 \
         --report-format sarif --report-path /workspace/reports/out/gitleaks.sarif \
         > reports/out/gitleaks.log 2>&1
       status=$?
@@ -509,6 +509,7 @@ critical-files-approval:
         - docker-compose.dev.yml
         - .gitlab-ci.yml
         - .dockerignore
+        - .gitleaks.toml
         - setup.cfg
         - pyproject.toml
         - CODEOWNERS
