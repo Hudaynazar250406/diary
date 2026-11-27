@@ -21,6 +21,7 @@ critical_files=(
   .dockerignore
   .gitleaks.toml
   .gitlab-ci.yml
+  .trivyignore
   CODEOWNERS
   Dockerfile
   Makefile

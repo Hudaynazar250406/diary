@@ -1,4 +1,4 @@
-FROM python:3.13-slim@sha256:57b29a7c050c4e679e4bea572e14b3965cf4b5839de2da49d55e49ffc4024f39
+FROM python:3.13-slim@sha256:7249d5587b78209a006dc4a3b5340678f84ea729239193aa559962cd8c1fce50
 
 # Отключаем буферизацию stdout/stderr и создание .pyc
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -7,6 +7,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
 WORKDIR /app
+
+# Обновление пакетов базового Debian: часть пакетов содержит уязвимости HIGH,
+# для которых уже есть исправления в репозитории.
+RUN apt-get update \
+    && apt-get upgrade --yes \
+    && rm -rf /var/lib/apt/lists/*
+
+# pip и setuptools поставляются с базовым образом и содержат известные
+# уязвимости уровня HIGH (в том числе в собственных копиях urllib3 и msgpack).
+# Обновление убирает их из поставляемого образа.
+RUN python -m pip install --no-cache-dir --upgrade pip setuptools
 
 # psycopg[binary] не требует gcc/libpq-dev — образ меньше
 COPY requirements-prod.lock .

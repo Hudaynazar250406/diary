@@ -415,12 +415,19 @@ build-images:
         > reports/out/build-nginx.log 2>&1 || { cat reports/out/build-nginx.log; exit 1; }
       cat reports/out/build-nginx.log
 
-      docker save "studenttrack:${CI_COMMIT_SHA}" "studenttrack-nginx:${CI_COMMIT_SHA}" | gzip > image.tar.gz
+      # Образы сохраняются в отдельные архивы: trivy --input принимает tar
+      # ровно с одним образом, поэтому один общий архив не подходит.
+      docker save "studenttrack:${CI_COMMIT_SHA}" | gzip > image-web.tar.gz
+      docker save "studenttrack-nginx:${CI_COMMIT_SHA}" | gzip > image-nginx.tar.gz
       docker image inspect "studenttrack:${CI_COMMIT_SHA}" --format '{{.Id}}' > reports/out/image-id.txt
       cat reports/out/image-id.txt
   artifacts:
     expire_in: 1 day
-    paths: [image.tar.gz, reports/out/build-web.log, reports/out/build-nginx.log]
+    paths:
+      - image-web.tar.gz
+      - image-nginx.tar.gz
+      - reports/out/build-web.log
+      - reports/out/build-nginx.log
 
 container-check:
   extends: .dind
@@ -462,28 +469,47 @@ image-scan:
     - |
       # --exit-code 1 обязателен: без него trivy завершается с кодом 0 даже при
       # найденных уязвимостях, и проверка перестаёт быть обязательной.
-      docker volume create trivy-workspace
-      docker create --name trivy-scan -v trivy-workspace:/workspace "${TRIVY_IMAGE}"
-      docker cp image.tar.gz trivy-scan:/workspace/image.tar.gz
+      # --ignore-unfixed: провал только по находкам, для которых существует
+      # исправление; неустранимые пакеты базового образа попадают в отчёт,
+      # но не блокируют выпуск (политика зафиксирована в документации).
+      # Сканируются оба образа кандидата; провал любого делает job неуспешным.
+      status=0
+      for pair in web:image-web.tar.gz nginx:image-nginx.tar.gz; do
+        name="${pair%%:*}"
+        archive="${pair##*:}"
+        docker volume rm "trivy-ws-${name}" >/dev/null 2>&1 || true
+        docker volume create "trivy-ws-${name}" >/dev/null
+        docker rm -f "trivy-${name}" >/dev/null 2>&1 || true
+        docker create --name "trivy-${name}" -v "trivy-ws-${name}:/workspace" "${TRIVY_IMAGE}" >/dev/null
+        docker cp "${archive}" "trivy-${name}:/workspace/${archive}"
+        docker cp .trivyignore "trivy-${name}:/workspace/.trivyignore"
+        mkdir -p reports/out
 
-      set +e
-      docker run --rm -v trivy-workspace:/workspace "${TRIVY_IMAGE}" \
-        image --input /workspace/image.tar.gz --scanners vuln,secret \
-        --severity HIGH,CRITICAL --exit-code 1 \
-        --format sarif --output /workspace/reports/out/trivy-image.sarif \
-        > reports/out/trivy-image.log 2>&1
-      status=$?
-      set -e
+        set +e
+        docker run --rm -v "trivy-ws-${name}:/workspace" "${TRIVY_IMAGE}" \
+          image --input "/workspace/${archive}" --scanners vuln,secret \
+          --severity HIGH,CRITICAL --ignore-unfixed \
+          --ignorefile /workspace/.trivyignore --exit-code 1 \
+          --format sarif --output "/workspace/reports/out/trivy-${name}.sarif" \
+          > "reports/out/trivy-${name}.log" 2>&1
+        rc=$?
+        set -e
 
-      cat reports/out/trivy-image.log
-      docker cp trivy-scan:/workspace/reports/out/. reports/out/ || true
-      docker rm -f trivy-scan >/dev/null 2>&1 || true
-      docker volume rm trivy-workspace >/dev/null 2>&1 || true
+        cat "reports/out/trivy-${name}.log"
+        docker cp "trivy-${name}:/workspace/reports/out/." reports/out/ 2>/dev/null || true
+        docker rm -f "trivy-${name}" >/dev/null 2>&1 || true
+        docker volume rm "trivy-ws-${name}" >/dev/null 2>&1 || true
+        [ "$rc" -eq 0 ] || status=1
+      done
       test "$status" -eq 0
   artifacts:
     when: always
     expire_in: 30 days
-    paths: [reports/out/trivy-image.sarif, reports/out/trivy-image.log]
+    paths:
+      - reports/out/trivy-web.sarif
+      - reports/out/trivy-nginx.sarif
+      - reports/out/trivy-web.log
+      - reports/out/trivy-nginx.log
 
 # --- approval ------------------------------------------------------------
 
@@ -510,6 +536,7 @@ critical-files-approval:
         - .gitlab-ci.yml
         - .dockerignore
         - .gitleaks.toml
+        - .trivyignore
         - setup.cfg
         - pyproject.toml
         - CODEOWNERS
@@ -564,7 +591,8 @@ publish:
     - export DOCKER_CONFIG="$(mktemp -d)"
     - trap 'rm -rf "$DOCKER_CONFIG"' EXIT
     - printf '%s' "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin
-    - docker load --input image.tar.gz
+    - docker load --input image-web.tar.gz
+    - docker load --input image-nginx.tar.gz
     # Релизный тег добавляется только для защищённого Git-тега; SHA-тег
     # остаётся всегда и связывает образ с коммитом.
     - if [ -n "${CI_COMMIT_TAG:-}" ]; then release_tag="$CI_COMMIT_TAG"; else release_tag="$CI_COMMIT_SHA"; fi
