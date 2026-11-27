@@ -490,13 +490,13 @@ image-scan:
           image --input "/workspace/${archive}" --scanners vuln,secret \
           --severity HIGH,CRITICAL --ignore-unfixed \
           --ignorefile /workspace/.trivyignore --exit-code 1 \
-          --format sarif --output "/workspace/reports/out/trivy-${name}.sarif" \
+          --format sarif --output "/workspace/trivy-${name}.sarif" \
           > "reports/out/trivy-${name}.log" 2>&1
         rc=$?
         set -e
 
         cat "reports/out/trivy-${name}.log"
-        docker cp "trivy-${name}:/workspace/reports/out/." reports/out/ 2>/dev/null || true
+        docker cp "trivy-${name}:/workspace/trivy-${name}.sarif" "reports/out/trivy-${name}.sarif" 2>/dev/null || true
         docker rm -f "trivy-${name}" >/dev/null 2>&1 || true
         docker volume rm "trivy-ws-${name}" >/dev/null 2>&1 || true
         [ "$rc" -eq 0 ] || status=1
