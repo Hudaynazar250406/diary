@@ -224,9 +224,13 @@ infra-check:
 # Проверка Terraform-конфигурации (ЛР7): создание VM декларативно.
 # Официальный образ hashicorp/terraform (пин по digest) уже содержит бинарь —
 # скачивания при каждом запуске нет, образ кэшируется раннером.
+# entrypoint переопределён: у образа ENTRYPOINT=terraform, иначе GitLab
+# попытается выполнить `terraform sh -c ...`.
 terraform-check:
   stage: lint
-  image: hashicorp/terraform:1.9.8@sha256:18f9986038bbaf02cf49db9c09261c778161c51dcc7fb7e355ae8938459428cd
+  image:
+    name: hashicorp/terraform:1.9.8@sha256:18f9986038bbaf02cf49db9c09261c778161c51dcc7fb7e355ae8938459428cd
+    entrypoint: [""]
   needs: []
   script:
     - cd terraform
