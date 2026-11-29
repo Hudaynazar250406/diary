@@ -222,15 +222,15 @@ infra-check:
     - python scripts/ansible_check.py
 
 # Проверка Terraform-конфигурации (ЛР7): создание VM декларативно.
+# Официальный образ hashicorp/terraform (пин по digest) уже содержит бинарь —
+# скачивания при каждом запуске нет, образ кэшируется раннером.
 terraform-check:
   stage: lint
-  image: python:3.13-slim
+  image: hashicorp/terraform:1.9.8@sha256:18f9986038bbaf02cf49db9c09261c778161c51dcc7fb7e355ae8938459428cd
   needs: []
   script:
-    - apt-get update && apt-get install -y --no-install-recommends curl unzip
-    - curl -fsSL -o /tmp/tf.zip https://releases.hashicorp.com/terraform/1.9.8/terraform_1.9.8_linux_amd64.zip
-    - unzip -o /tmp/tf.zip -d /usr/local/bin/
-    - cd terraform && terraform init -input=false -backend=false
+    - cd terraform
+    - terraform init -input=false -backend=false
     - terraform fmt -check
     - terraform validate
 
