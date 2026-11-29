@@ -7,3 +7,6 @@
 *.yaml text eol=lf
 Dockerfile text eol=lf
 *.conf text eol=lf
+# Makefile требует LF: с CRLF рецепты ломаются в Linux-сборке.
+Makefile text eol=lf
+*.mk text eol=lf

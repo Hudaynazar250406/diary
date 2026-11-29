@@ -20,6 +20,10 @@ coverage.xml
 htmlcov/
 coverage/
 
+# Сгенерированные отчёты проверок (артефакты CI, не коммитятся)
+reports/out/*
+!reports/out/.gitkeep
+
 # БД
 instance/*.db
 instance/*.sqlite

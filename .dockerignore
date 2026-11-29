@@ -25,3 +25,21 @@ Makefile
 docker-compose.yml
 docker-compose.dev.yml
 nginx
+ci
+
+# Развёртывание и инфраструктура не входят в образ приложения.
+# Критично: deploy/target/.ssh содержит приватный ключ демонстрационного
+# сервера — он не должен попадать в образ (проверяется image-scan).
+deploy
+ansible
+.gitlab-ci.yml
+.gitleaks.toml
+.trivyignore
+CODEOWNERS
+
+# Любые ключи и сертификаты исключаются из контекста сборки.
+**/.ssh
+**/*.pem
+**/*.key
+**/id_rsa
+**/id_ed25519

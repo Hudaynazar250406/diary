@@ -2,7 +2,9 @@ name: studenttrack-release
 
 services:
   db:
-    image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+    # БД тоже притягивается из локального registry (не из Docker Hub):
+    # сервер не должен зависеть от внешнего DNS при развёртывании/откате.
+    image: 192.168.56.1:5050/library/postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
@@ -28,6 +30,7 @@ services:
       POSTGRES_HOST: db
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY}
       APP_VERSION: ${APP_VERSION:?Set APP_VERSION}
+      IMAGE_DIGEST: ${IMAGE_DIGEST:-}
       APP_PORT: 5000
       FLASK_ENV: production
     expose: ["5000"]

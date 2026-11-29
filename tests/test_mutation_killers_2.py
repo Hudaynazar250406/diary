@@ -7,6 +7,7 @@
 - редиректы после логина/регистрации с проверкой Location
 - админские операции: смена роли, привязка к студенту
 """
+
 from app.extensions import db
 from app.models.student import Student
 from app.models.user import User

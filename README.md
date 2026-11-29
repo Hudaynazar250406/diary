@@ -21,6 +21,7 @@ StudentTrack — веб-приложение на Flask для учёта усп
 - поле «куратор» у учебной группы (опционально);
 - контейнеризация через Docker и Docker Compose: Nginx-балансировщик, два экземпляра приложения, изолированная сеть, ограничения ресурсов, автоматическая проверка окружения (`make container-check`);
 - ограничение частоты запросов на Nginx: 10 req/s на IP (burst 20), при превышении — `429 Too Many Requests`; health-check из лимита исключён;
+- непрерывная интеграция и доставка (GitLab CI): полный pipeline проверок, публикация immutable-образов в registry, автоматическое развёртывание по тегу `release-*`, проверка работающего релиза через `/version`, ручной откат;
 - автоматические тесты (pytest), мутационное тестирование (pytest-gremlins), статический анализ кода (flake8);
 - нагрузочное тестирование через Locust (`locustfile.py`).
 
@@ -37,9 +38,11 @@ StudentTrack — веб-приложение на Flask для учёта усп
 - python-dotenv
 - Jinja2, HTML/CSS, JavaScript (fetch API)
 - Docker, Docker Compose
+- GitLab CI (self-managed GitLab + GitLab Runner, Docker-in-Docker с TLS)
+- Trivy (сканирование образов), Bandit (SAST), Gitleaks (поиск секретов), pip-audit (зависимости)
 - pytest, pytest-cov, pytest-xdist, pytest-gremlins, flake8
 - Locust (нагрузочное тестирование, устанавливается отдельно)
-- Git, GitHub (feature-branch workflow, Pull Request)
+- Git, GitHub и self-managed GitLab (feature-branch workflow, Pull/Merge Request)
 
 ## Структура проекта
 
@@ -98,17 +101,32 @@ diary/
 |-- nginx/
 |   \-- nginx.conf
 |
+|-- ci/
+|   \-- Dockerfile            # образ для CI-проверок (ci-python)
+|
+|-- deploy/
+|   \-- docker-compose.deploy.yml  # Compose для pre-production (без build)
+|
 |-- scripts/
 |   |-- backup.py
 |   |-- restore.py
 |   |-- verify.py
-|   \-- container_check.py
+|   |-- container_check.py
+|   |-- deploy.sh             # CD: pull по digest + smoke + автооткат
+|   |-- rollback.sh           # CD: откат на предыдущую версию
+|   |-- release_smoke.sh      # CD: проверка работающего релиза
+|   |-- check_critical_files.sh
+|   |-- migrate_check.py
+|   |-- backup_check.sh
+|   \-- check_deps.py
 |
 |-- backups/
 |-- reports/
 |-- docs/
 |   |-- api.md
-|   \-- schema.md
+|   |-- schema.md
+|   |-- ЛР6-отчет.md
+|   \-- ЛР6-запуск-и-демонстрация.md
 |
 |-- tests/
 |   |-- conftest.py
@@ -131,6 +149,7 @@ diary/
 |-- .env.example
 |-- .gitignore
 |-- .dockerignore
+|-- .gitlab-ci.yml           # pipeline CI/CD (ЛР5 + ЛР6)
 |-- Dockerfile
 |-- docker-compose.yml
 |-- docker-compose.dev.yml
@@ -327,7 +346,7 @@ docker compose down
 
 Проект использует **PostgreSQL 16+** в качестве основной СУБД.
 
-SQLite не используется для запуска приложения: при конкурентной записи нескольких пользователей одновременно (администратор, преподаватели, студенты) SQLite допускает только одну активную пишущую транзакцию и блокирует базу целиком, что приводит к ошибкам `database is locked`. PostgreSQL использует MVCC и построчные блокировки, обеспечивая корректную параллельную запись. Исключение — автоматические тесты, которые продолжают использовать изолированную временную SQLite-базу для быстрого прогона (см. раздел «Тестирование»).
+SQLite не используется для запуска приложения: при конкурентной записи нескольких пользователей одновременно (администратор, преподаватели, студенты) SQLite допускает только одну активную пишущую транзакцию и блокирует базу целиком, что приводит к ошибкам `database is locked`. PostgreSQL использует MVCC и построчные блокировки, обеспечивая корректную параллельную запись. Автоматические тесты также выполняются на PostgreSQL (изолированная тестовая база, см. раздел «Тестирование»).
 
 ### Вариант 1. БД в Docker, приложение локально
 
@@ -385,67 +404,51 @@ flask --app run create-admin <username> <email>
 flask --app run set-role <username> <role>
 ```
 
-## Continuous Delivery и проверка релиза
+## Continuous Delivery (ЛР6)
 
-Pipeline публикует два immutable-образа: приложение и Nginx. На целевом pre-production-сервере используется только `deploy/docker-compose.deploy.yml`: в нём нет `build`, поэтому сервер получает образы через `docker compose pull` и не пересобирает их.
+Готовый релиз автоматически разворачивается в отдельное предэксплуатационное
+окружение — виртуальную машину `app-server` (192.168.56.10) — и проверяется
+на работающем приложении.
 
-Публикация и развёртывание разделены:
+### Как это работает
 
-1. `publish` запускается только для `main` или тега `release-*` после тестов, security-проверок и image scan.
-2. `deploy_preproduction` запускается вручную, использует отдельную SSH-учётную запись и `resource_group`, исключающую два конкурирующих deploy.
-3. `verify_preproduction` проверяет `/health`, `/version` и основной пользовательский сценарий — регистрация, вход и личный кабинет, то есть запись и чтение БД. Ошибка любой проверки делает job и pipeline неуспешными.
-4. `rollback_preproduction` запускается вручную с защищённой переменной `ROLLBACK_TAG`; сервер снова делает только pull и выполняет те же smoke-проверки.
+1. В GitLab создаётся тег `release-XX` (или вручную запускается deploy из `main`).
+2. Пайплайн проходит 12 стадий: проверки кода → тесты → безопасность → сборка
+   образа → image scan → публикация в registry → **deploy**.
+3. `deploy_preproduction` разворачивает образ на сервере **по digest** (сервер
+   ничего не пересобирает) и выполняет smoke-проверку релиза.
+4. `rollback_preproduction` (ручное задание) откатывает на предыдущую успешную
+   версию.
 
-### Версия релиза
+Развёртывание и откат используют общий `resource_group`, поэтому два deploy
+не могут выполняться одновременно.
 
-```bash
-curl http://localhost:8080/version
-# {"status":"ok","version":"release-2026-01"}
-```
-
-`APP_VERSION` передаётся в контейнер из окружения сервера, а не встраивается в образ. Фактический tag образа (`IMAGE_TAG`) и отображаемая версия должны совпадать в deploy job.
-
-### Переменные GitLab
-
-В protected/masked variables задаются `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_PATH`, `DEPLOY_SSH_PRIVATE_KEY`, `DEPLOY_KNOWN_HOSTS`, `DEPLOY_ENV_FILE` и `PREPRODUCTION_URL`. Registry-переменные предоставляются GitLab: `CI_REGISTRY`, `CI_REGISTRY_IMAGE`, `CI_REGISTRY_USER`, `CI_REGISTRY_PASSWORD`.
-
-На сервере один раз создаётся `deploy/.env.deploy` по шаблону `deploy/.env.deploy.example`; в нём хранятся PostgreSQL-параметры и `SECRET_KEY`. Файл не добавляется в Git.
-
-Локальная демонстрация rollback:
+### Страница /version
 
 ```bash
-DEPLOY_ENV_FILE=deploy/.env.deploy ROLLBACK_TAG=release-2026-01 scripts/rollback.sh
+curl http://192.168.56.10:8080/version
+# {"version":"release-19","commit":"d417b618e0…","digest":"sha256:…","status":"ok"}
 ```
 
-Перед smoke-проверкой `scripts/deploy.sh` применяет миграции к свежей БД (`flask db upgrade`), поэтому проверяется актуальная схема, а не только запущенные контейнеры. Если smoke падает, скрипт завершается с ошибкой, не обновляет `.release-state` и печатает готовую команду rollback.
+Сообщает три идентификатора релиза: тег (`version`), коммит, из которого собран
+образ (`commit`, запекается на сборке через `ARG COMMIT_SHA`), и digest образа
+(`digest`, передаётся при развёртывании).
 
-### Локальная репетиция релиза
+### Скрипты развёртывания
 
-Полный цикл проверяется без GitLab — на локальном registry и локальном pre-production Compose:
-
-```bash
-# 1. Собрать и опубликовать релиз в registry
-docker build -t localhost:5050/diary:release-2026-12 .
-docker tag studenttrack-nginx:1.0.0 localhost:5050/diary-nginx:release-2026-12
-docker push localhost:5050/diary:release-2026-12
-docker push localhost:5050/diary-nginx:release-2026-12
-
-# 2. Развернуть (pull, миграции, smoke)
-DEPLOY_ENV_FILE=deploy/.env.deploy IMAGE_TAG=release-2026-12 APP_VERSION=release-2026-12 bash scripts/deploy.sh
-curl http://127.0.0.1:8081/version
-
-# 3. Вернуть предыдущий релиз
-DEPLOY_ENV_FILE=deploy/.env.deploy ROLLBACK_TAG=release-2026-11 bash scripts/rollback.sh
-```
-
-Отрицательные сценарии (должны завершаться ошибкой и не менять `.release-state`):
-
-| Сценарий | Команда |
+| Скрипт | Назначение |
 |---|---|
-| Неверный формат тега | `IMAGE_TAG=1.2.3 bash scripts/deploy.sh` |
-| Отсутствующая переменная | `DEPLOY_ENV_FILE=env-without-secret bash scripts/deploy.sh` |
-| Недоступный registry | `IMAGE_REPOSITORY=localhost:5999/diary bash scripts/deploy.sh` |
-| Приложение живо, но сценарий не работает | остановить `db` и запустить `release_smoke.sh` — регистрация вернёт `500` |
+| `scripts/deploy.sh` | pull по digest → запуск → миграции → smoke; при провале smoke — автооткат к предыдущей версии |
+| `scripts/rollback.sh` | откат на `.release-state.previous` (или явный `ROLLBACK_TAG`) |
+| `scripts/release_smoke.sh` | проверка релиза: `/health`, `/version`, регистрация → вход → личный кабинет |
+
+Настройки сервера хранятся в `/etc/studenttrack/preprod.env` (вне образа и вне
+репозитория). Доступ — отдельная учётная запись `test` по SSH-ключу.
+Переменные деплоя в GitLab (protected): `DEPLOY_HOST`, `DEPLOY_USER`,
+`DEPLOY_SSH_PRIVATE_KEY`, `DEPLOY_KNOWN_HOSTS`, `PREPRODUCTION_URL`.
+
+Подробная пошаговая инструкция — `docs/ЛР6-запуск-и-демонстрация.md`,
+описание результатов — `docs/ЛР6-отчет.md`.
 
 ## Проверка работоспособности
 
@@ -666,12 +669,18 @@ students.id     -> users.student_id (unique)
 
 ## Тестирование
 
-Автоматические тесты используют изолированную временную SQLite-базу (создаётся и уничтожается на каждый тестовый прогон) — это сознательное решение, не связанное с отказом от PostgreSQL в целом: тесты не требуют внешнего сервера БД и работают быстрее, при этом полностью покрывают бизнес-логику, так как код работает с БД только через SQLAlchemy ORM.
+Автоматические тесты выполняются на изолированной тестовой базе PostgreSQL:
+схема создаётся из миграций Alembic, поэтому тесты проверяют именно ту СУБД и ту
+схему, с которой работает приложение. Перед прогоном нужно поднять тестовую БД и
+задать `TEST_DATABASE_URL` (в CI это делает отдельный сервис PostgreSQL). Прогон
+последовательный (`-n 0`), так как тесты используют общую БД с усечением таблиц.
 
 Запуск всех тестов:
 
 ```bash
-python -m pytest -v
+make test
+# то же вручную:
+# TEST_DATABASE_URL=postgresql+psycopg://user:pass@127.0.0.1:5432/studenttrack_test python -m pytest -v
 ```
 
 Запуск тестов конкретного модуля:
@@ -756,22 +765,22 @@ flake8 .
 
 ## Git-процесс
 
-Разработка ведётся через отдельные feature-ветки с последующим Pull Request в `main`:
+Разработка ведётся через отдельные feature-ветки с последующим Merge/Pull Request
+в `main`. CI/CD работает в self-managed GitLab (http://localhost:8929), зеркало
+репозитория — GitHub.
 
 ```text
-Issue -> Feature branch -> Commits -> Pull Request -> Code Review -> Merge into main
+Issue -> Feature branch -> Commits -> Pull/Merge Request -> Review -> Merge into main
 ```
 
-Примеры веток:
+Ветки лабораторных работ:
 
 ```text
-feature/flask-sqlite-init
-feature/disciplines
-feature/study-plans
-feature/crud-grades
-feature/groups-students-crud
-feature/front-ui
-feature/postgres-migration
+feature/lab4-container-environment
+feature/lab5-ci               — ЛР5 (непрерывная интеграция)
+feature/lab6-cd               — ЛР6 (непрерывная доставка)
+feature/lab7-configuration    — ЛР7 (управление конфигурацией)
+feature/lab8-observability    — ЛР8 (наблюдаемость)
 ```
 
 Перед объединением ветки необходимо убедиться, что проходят тесты и статический анализ:
@@ -790,13 +799,14 @@ flake8 .
 - `CONTRIBUTING.md` — требования к эксплуатации контейнерного окружения и порядок внесения изменений;
 - `reports/LR2.md` — отчёт о развёртывании и проверке защищённости системы;
 - `reports/LR4.md` — отчёт по контейнеризации и автоматической проверке окружения;
-- `reports/LR6.md` — отчёт по Continuous Delivery и проверке работающего релиза;
-- `docs/COMPLIANCE.md` — сверка репозитория с методичкой (ЛР1–ЛР8): что подтверждено, что осталось;
-- `deploy/target/README.md` — демонстрационный pre-production сервер с SSH для прогона релиза без отдельной ВМ.
+- `docs/ЛР6-отчет.md` — отчёт по Continuous Delivery и проверке работающего релиза;
+- `docs/ЛР6-запуск-и-демонстрация.md` — пошаговая инструкция по запуску и демонстрации CD;
+- `docs/COMPLIANCE.md` — сверка репозитория с методичкой (ЛР1–ЛР8): что подтверждено, что осталось.
 
 ## Статус проекта
 
-Реализовано и объединено в `main`:
+Реализовано (функциональность приложения — в `main`, лабораторные ЛР5–ЛР8 — в
+соответствующих feature-ветках):
 
 - HTTP API и веб-интерфейс (dashboard) с ролевой моделью;
 - регистрация, авторизация, управление пользователями;
@@ -807,6 +817,6 @@ flake8 .
 - ограничение частоты запросов на Nginx (10 r/s на IP, `429` при превышении, `/health` исключён);
 - автоматическая проверка окружения (`make container-check`);
 - скрипты резервного копирования и восстановления базы данных (`scripts/backup.py`, `scripts/restore.py`);
-- Continuous Delivery: endpoint `/version`, публикация образов в registry, ручной deploy в pre-production, smoke-проверка релиза и ручной rollback (`scripts/deploy.sh`, `scripts/rollback.sh`, `scripts/release_smoke.sh`);
+- Continuous Delivery: endpoint `/version` (тег + коммит + digest), публикация immutable-образов в registry, автоматический deploy по тегу `release-*` и ручной deploy из `main`, проверка работающего релиза и ручной откат (`scripts/deploy.sh`, `scripts/rollback.sh`, `scripts/release_smoke.sh`);
 - автоматические тесты (146), мутационное тестирование (pytest-gremlins) и статический анализ кода;
 - сценарий нагрузочного тестирования на Locust (`locustfile.py`).

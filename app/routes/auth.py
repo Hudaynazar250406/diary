@@ -40,13 +40,9 @@ def register():
             flash("Пароль должен содержать минимум 8 символов.", "error")
         elif password != password_confirm:
             flash("Пароли не совпадают.", "error")
-        elif User.query.filter(
-            func.lower(User.username) == username.lower()
-        ).first():
+        elif User.query.filter(func.lower(User.username) == username.lower()).first():
             flash("Пользователь с таким именем уже существует.", "error")
-        elif User.query.filter(
-            func.lower(User.email) == email
-        ).first():
+        elif User.query.filter(func.lower(User.email) == email).first():
             flash("Пользователь с таким email уже существует.", "error")
         else:
             user = User(

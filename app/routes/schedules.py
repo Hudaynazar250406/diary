@@ -74,10 +74,7 @@ def parse_schedule_data(data, schedule_id=None):
     if plan is None:
         abort(
             400,
-            description=(
-                "Дисциплина отсутствует "
-                "в учебном плане группы"
-            ),
+            description=("Дисциплина отсутствует в учебном плане группы"),
         )
 
     try:
@@ -97,10 +94,7 @@ def parse_schedule_data(data, schedule_id=None):
     if end_time <= start_time:
         abort(
             400,
-            description=(
-                "Время окончания должно быть "
-                "позже времени начала"
-            ),
+            description=("Время окончания должно быть позже времени начала"),
         )
 
     conflict_query = Schedule.query.filter(
@@ -120,10 +114,7 @@ def parse_schedule_data(data, schedule_id=None):
     if conflict is not None:
         abort(
             400,
-            description=(
-                "У этой группы уже есть занятие "
-                "в указанное время"
-            ),
+            description=("У этой группы уже есть занятие в указанное время"),
         )
 
     return {
@@ -147,9 +138,7 @@ def get_schedules():
         Schedule.start_time.asc(),
     ).all()
 
-    return jsonify(
-        [schedule.to_dict() for schedule in schedules]
-    ), 200
+    return jsonify([schedule.to_dict() for schedule in schedules]), 200
 
 
 @schedules_bp.post("/schedules")

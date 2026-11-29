@@ -37,4 +37,7 @@ class Config:
 
     APP_PORT = int(os.getenv("APP_PORT", 5000))
     APP_VERSION = os.getenv("APP_VERSION", "dev")
+    # Коммит, из которого собран образ; digest образа приходит при развёртывании.
+    GIT_COMMIT = os.getenv("COMMIT_SHA", "unknown")
+    IMAGE_DIGEST = os.getenv("IMAGE_DIGEST", "")
     DEBUG = os.getenv("FLASK_ENV", "development") == "development"
