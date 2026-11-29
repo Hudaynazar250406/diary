@@ -590,6 +590,7 @@ publish:
     - {job: backup-restore, artifacts: false}
     - {job: container-check, artifacts: false}
     - {job: image-scan, artifacts: false}
+    - {job: build-images, artifacts: true}
   script:
     - test -n "${CI_REGISTRY:-}" || { echo "CI_REGISTRY не задан" >&2; exit 1; }
     - test -n "${CI_REGISTRY_IMAGE:-}" || { echo "CI_REGISTRY_IMAGE не задан" >&2; exit 1; }
