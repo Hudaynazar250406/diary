@@ -40,7 +40,10 @@ compose() { docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"; }
 
 # Откат использует релизный тег (иммутабельный). Digest-проверка не требуется:
 # тег release-* публикуется один раз и не перезаписывается.
-compose pull
+# Притягиваются только образы приложения (web/nginx) из локального registry;
+# образ БД уже есть локально и не зависит от внешнего Docker Hub.
+docker pull "${IMAGE_REPOSITORY}:${ROLLBACK_TAG}"
+docker pull "${NGINX_IMAGE}:${ROLLBACK_TAG}"
 compose up -d --no-build --scale web=2
 
 for attempt in $(seq 1 60); do
