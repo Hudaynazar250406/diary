@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Static checks for the LR7 Ansible infrastructure contract."""
+
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,11 +17,13 @@ def main():
         ANSIBLE / "inventory/preproduction/hosts.yml",
     ]
     required.extend(ANSIBLE / "roles" / role / "tasks/main.yml" for role in ROLE_NAMES)
-    required.extend([
-        ANSIBLE / "roles/studenttrack/handlers/main.yml",
-        ANSIBLE / "roles/studenttrack/templates/docker-compose.deploy.yml.j2",
-        ANSIBLE / "roles/studenttrack/templates/env.deploy.example.j2",
-    ])
+    required.extend(
+        [
+            ANSIBLE / "roles/studenttrack/handlers/main.yml",
+            ANSIBLE / "roles/studenttrack/templates/docker-compose.deploy.yml.j2",
+            ANSIBLE / "roles/studenttrack/templates/env.deploy.example.j2",
+        ]
+    )
     missing = [str(path.relative_to(ROOT)) for path in required if not path.is_file()]
     if missing:
         raise SystemExit(f"Missing Ansible files: {', '.join(missing)}")
