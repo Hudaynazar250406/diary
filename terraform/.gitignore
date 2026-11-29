@@ -1,0 +1,10 @@
+# Сгенерированное Terraform (не коммитить)
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+
+# Локальные переменные (могут содержать значения окружения)
+terraform.tfvars
+*.auto.tfvars
