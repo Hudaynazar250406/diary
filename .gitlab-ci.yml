@@ -221,6 +221,19 @@ infra-check:
   script:
     - python scripts/ansible_check.py
 
+# Проверка Terraform-конфигурации (ЛР7): создание VM декларативно.
+terraform-check:
+  stage: lint
+  image: python:3.13-slim
+  needs: []
+  script:
+    - apt-get update && apt-get install -y --no-install-recommends curl unzip
+    - curl -fsSL -o /tmp/tf.zip https://releases.hashicorp.com/terraform/1.9.8/terraform_1.9.8_linux_amd64.zip
+    - unzip -o /tmp/tf.zip -d /usr/local/bin/
+    - cd terraform && terraform init -input=false -backend=false
+    - terraform fmt -check
+    - terraform validate
+
 # --- security ------------------------------------------------------------
 
 sast:
