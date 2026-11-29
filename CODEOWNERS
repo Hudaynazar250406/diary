@@ -16,3 +16,5 @@
 /deploy/ @root
 /scripts/deploy.sh @root
 /scripts/rollback.sh @root
+/ansible/ @root
+/terraform/ @root

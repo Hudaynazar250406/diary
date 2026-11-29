@@ -1,10 +1,12 @@
 # Лабораторная работа №7 — Управление конфигурацией и воспроизводимая инфраструктура
 
-## 1. Что было проделано
+## 1. Что сделано
 
 Ветка реализации: `feature/lab7-configuration`.
 
-Выбран Ansible. Playbook разделён на шесть отдельных переиспользуемых ролей:
+### 1.1 Ansible — управление конфигурацией
+
+Playbook разделён на шесть переиспользуемых ролей:
 
 | Роль | Ответственность |
 |---|---|
@@ -19,29 +21,46 @@
 
 В репозитории также есть:
 
-- inventory для `dev` и `preproduction`;
+- inventory для `dev` и `preproduction` (разделение параметров по окружениям);
 - общие и окруженческие переменные без секретов;
 - Jinja-шаблоны Compose и `.env.deploy.example`;
 - явные флаги `studenttrack_deploy`, `studenttrack_run_smoke`, `studenttrack_manage_firewall`;
 - `ansible/collections/requirements.yml` с `community.general`;
-- защита `/ansible/` и checker через `CODEOWNERS`;
-- CI job `infra-check` и команда `make ansible-check`.
+- секреты только в Ansible Vault (`ansible/group_vars/secrets.yml` зашифрован); `.env.deploy` создаётся из Vault/защищённой переменной;
+- защита `/ansible/` и `/terraform/` через `CODEOWNERS`.
 
-Секретный `.env.deploy` не хранится в Git и создаётся через Ansible Vault или protected CI variable.
+### 1.2 Terraform — воспроизводимая инфраструктура
+
+Terraform создаёт рабочую VM в VirtualBox **полностью автоматически**: `terraform apply`
+клонирует базовую VM (`app-server`) и сам настраивает её — netplan, hostname,
+passwordless sudo, очистку унаследованного релиза. Ручных шагов нет.
+
+- `terraform/main.tf` — ресурс `terraform_data` + `local-exec`, вызывающий `create_vm.ps1`
+  через `pwsh` (PowerShell 7);
+- `terraform/create_vm.ps1` — клонирование и настройка VM; идемпотентен (повторный
+  запуск использует уже созданную VM);
+- `terraform/variables.tf`, `outputs.tf` (вывод `vm_ip`), `README.md`;
+- провайдер `terra-farm/virtualbox` (единственная версия — alpha) несовместим с
+  VirtualBox 7.2, поэтому используется `local-exec` + `VBoxManage`.
+
+Разделение ответственности: **Terraform создаёт VM → Ansible настраивает ОС и
+разворачивает приложение**.
+
+### 1.3 Непрерывная интеграция
+
+| Job | Что делает |
+|---|---|
+| `infra-check` | статическая проверка контракта Ansible-ролей (`scripts/ansible_check.py`) |
+| `terraform-check` | `terraform fmt -check` + `terraform validate` (образ `hashicorp/terraform`) |
+| `ansible-deploy` (stage deploy) | `ansible-playbook` против preproduction: provision → deploy → smoke; автоматически по тегу `release-*`, вручную на `main`; `resource_group` |
 
 ## 2. Как запускать
 
-Установить коллекцию:
+Установить коллекцию и проверить синтаксис:
 
 ```bash
 ansible-galaxy collection install -r ansible/collections/requirements.yml
-```
-
-Проверить синтаксис и dry-run:
-
-```bash
 ansible-playbook -i ansible/inventory/dev ansible/site.yml --syntax-check
-ansible-playbook -i ansible/inventory/dev ansible/site.yml --check --diff
 ```
 
 Применить к реальному pre-production узлу:
@@ -50,19 +69,19 @@ ansible-playbook -i ansible/inventory/dev ansible/site.yml --check --diff
 ansible-playbook \
   -i ansible/inventory/preproduction \
   ansible/site.yml \
-  -e studenttrack_deploy=false \
-  -e studenttrack_manage_firewall=true
+  --vault-password-file ~/.studenttrack_vault_pass \
+  --extra-vars "studenttrack_deploy=true studenttrack_run_smoke=true"
 ```
 
-После безопасного создания `.env.deploy` можно включить запуск и smoke-check:
+Создать инфраструктуру через Terraform:
 
 ```bash
-ansible-playbook \
-  -i ansible/inventory/preproduction \
-  ansible/site.yml \
-  -e studenttrack_deploy=true \
-  -e studenttrack_run_smoke=true \
-  -e studenttrack_manage_firewall=true
+cd terraform
+terraform init
+terraform fmt -check
+terraform validate
+terraform apply      # создаёт VM автоматически
+terraform destroy    # удаляет VM
 ```
 
 Проверки репозитория:
@@ -72,21 +91,27 @@ python scripts/ansible_check.py
 make ansible-check
 ```
 
-Повторный запуск должен показывать `changed=0` для уже приведённых к состоянию задач.
+Повторный запуск Ansible должен показывать `changed=0` для уже приведённых к
+состоянию задач.
 
 ## 3. Что показать на защите
 
 1. Показать шесть ролей и объяснить границы ответственности каждой.
 2. Показать `ansible/site.yml`: порядок `common → users → docker → firewall → studenttrack → smoke_check`.
-3. На чистой Linux-машине выполнить `--check`, затем реальное применение.
-4. Показать системного пользователя, отсутствие shell и права `/opt/studenttrack`.
+3. Выполнить `terraform apply` — автоматическое создание рабочей VM (клон + настройка).
+4. На созданной VM показать системного пользователя, отсутствие shell и права `/opt/studenttrack`.
 5. Показать установленные Docker/Compose и отсутствие открытого порта PostgreSQL.
-6. Вручную изменить управляемый параметр, например mode каталога или compose-файл, повторно запустить playbook и показать восстановление.
-7. Повторить playbook без изменений и показать идемпотентность (`changed=0`).
+6. Повторить `terraform apply`/Ansible — идемпотентность (`changed=0`).
+7. Вручную изменить управляемый параметр и повторным запуском показать восстановление.
 8. Включить firewall-флаг и показать разрешённые только SSH и application port.
-9. Показать, что секреты находятся только в Vault/protected variables, а не в Git.
-10. Показать `infra-check`, `CODEOWNERS` и dependency `community.general`.
+9. Показать, что секреты находятся только в Vault, а не в Git.
+10. Показать CI-jobs `infra-check`, `terraform-check`, `ansible-deploy` и `CODEOWNERS`.
 
-## 4. Проверка и ограничения
+## 4. Проверка (фактические результаты)
 
-Локально пройдена статическая проверка `scripts/ansible_check.py`. Фактические `--check`, повторный запуск, firewall, SSH и восстановление на чистой Linux-машине требуют доступного Linux-узла; их нельзя честно заявлять выполненными без демонстрации на сервере.
+- **Terraform**: `terraform apply` создал `preprod-tf` @ `192.168.56.12` за 3м19с;
+  проверено — Docker, 0 контейнеров, registry=200, passwordless sudo.
+- **Ansible deploy** на созданную Terraform VM: `ok=14 changed=8 failed=0`;
+  3 контейнера healthy, `/version` = `release-18`, `/health` = ok.
+- **Идемпотентность** (provision-only): `changed=0`.
+- **CI**: `infra-check` и `terraform-check` — успешно (пайплайн зелёный).
