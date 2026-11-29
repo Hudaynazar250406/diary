@@ -52,6 +52,9 @@ default:
   services:
     - name: ${DOCKER_DIND_IMAGE}
       alias: docker
+      # Registry развёрнут без TLS (basic auth — в ЛР7), поэтому демону DinD
+      # разрешено обращаться к нему по HTTP.
+      command: ["--insecure-registry=host.docker.internal:5050"]
   tags: [lab5-python]
   interruptible: true
 
