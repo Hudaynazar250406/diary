@@ -1,0 +1,49 @@
+---
+- name: Create deployment directory
+  ansible.builtin.file:
+    path: "{{ studenttrack_root }}"
+    state: directory
+    owner: "{{ studenttrack_user }}"
+    group: "{{ studenttrack_user }}"
+    mode: "0750"
+
+- name: Install deployment compose file
+  ansible.builtin.template:
+    src: docker-compose.deploy.yml.j2
+    dest: "{{ studenttrack_root }}/{{ studenttrack_compose_file }}"
+    owner: "{{ studenttrack_user }}"
+    group: "{{ studenttrack_user }}"
+    mode: "0640"
+  notify: Restart StudentTrack
+
+- name: Install environment template without secrets
+  ansible.builtin.template:
+    src: env.deploy.example.j2
+    dest: "{{ studenttrack_root }}/.env.deploy.example"
+    owner: "{{ studenttrack_user }}"
+    group: "{{ studenttrack_user }}"
+    mode: "0640"
+
+- name: Generate deployment environment with secrets (Vault)
+  ansible.builtin.template:
+    src: env.deploy.j2
+    dest: "{{ studenttrack_root }}/.env.deploy"
+    owner: "{{ studenttrack_user }}"
+    group: "{{ studenttrack_user }}"
+    mode: "0600"
+  when: studenttrack_deploy | bool
+
+- name: Validate deployment configuration
+  ansible.builtin.command:
+    cmd: docker compose --env-file .env.deploy.example -f {{ studenttrack_compose_file }} config
+    chdir: "{{ studenttrack_root }}"
+  changed_when: false
+
+- name: Start StudentTrack services when deployment is configured
+  ansible.builtin.command:
+    cmd: docker compose --env-file .env.deploy -f {{ studenttrack_compose_file }} up -d --no-build
+    chdir: "{{ studenttrack_root }}"
+  become_user: "{{ studenttrack_user }}"
+  register: studenttrack_compose_up
+  changed_when: "'Started' in studenttrack_compose_up.stdout or 'Created' in studenttrack_compose_up.stdout"
+  when: studenttrack_deploy | bool

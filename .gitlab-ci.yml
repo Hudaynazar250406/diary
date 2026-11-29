@@ -212,6 +212,15 @@ deps-check:
     expire_in: 30 days
     paths: [reports/out/]
 
+# Статическая проверка контракта Ansible-инфраструктуры (ЛР7): все роли
+# подключены в site.yml, секреты не закоммичены, лишние порты не публикуются.
+infra-check:
+  stage: lint
+  image: python:3.13-slim
+  needs: []
+  script:
+    - python scripts/ansible_check.py
+
 # --- security ------------------------------------------------------------
 
 sast:

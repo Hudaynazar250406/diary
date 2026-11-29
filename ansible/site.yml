@@ -1,0 +1,13 @@
+---
+- name: Prepare StudentTrack hosts
+  hosts: app
+  become: true
+  vars_files:
+    - group_vars/secrets.yml
+  roles:
+    - role: common
+    - role: users
+    - role: docker
+    - role: firewall
+    - role: studenttrack
+    - role: smoke_check

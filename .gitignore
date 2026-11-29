@@ -48,3 +48,7 @@ deploy/.env.deploy
 deploy/target/.ssh/
 .env.target
 
+# Ansible Vault password (не коммитить)
+.vault_pass
+ansible/.vault_pass
+

@@ -1,0 +1,5 @@
+---
+- name: Install common host prerequisites
+  ansible.builtin.package:
+    name: "{{ studenttrack_required_packages }}"
+    state: present

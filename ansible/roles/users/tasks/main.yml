@@ -1,0 +1,15 @@
+---
+- name: Create application group
+  ansible.builtin.group:
+    name: "{{ studenttrack_user }}"
+    system: true
+    state: present
+
+- name: Create application user
+  ansible.builtin.user:
+    name: "{{ studenttrack_user }}"
+    group: "{{ studenttrack_user }}"
+    system: true
+    create_home: false
+    shell: /usr/sbin/nologin
+    state: present

@@ -1,0 +1,9 @@
+---
+- name: Restart StudentTrack
+  ansible.builtin.command:
+    cmd: docker compose --env-file .env.deploy -f {{ studenttrack_compose_file }} up -d --no-build
+    chdir: "{{ studenttrack_root }}"
+  become_user: "{{ studenttrack_user }}"
+  # Сервисы поднимаются только когда развёртывание явно включено (deploy=true);
+  # при подготовке чистой машины (deploy=false) ничего запускать не нужно.
+  when: studenttrack_deploy | bool

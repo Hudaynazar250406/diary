@@ -1,0 +1,14 @@
+studenttrack_user: studenttrack
+studenttrack_root: /opt/studenttrack
+studenttrack_compose_file: docker-compose.deploy.yml
+studenttrack_required_packages:
+  - ca-certificates
+  - curl
+  - docker.io
+  - docker-compose-v2
+studenttrack_deploy: false
+studenttrack_run_smoke: false
+studenttrack_manage_firewall: false
+# Реестр образов (без TLS/auth до настройки в ЛР7/Ansible; host-only 192.168.56.1).
+studenttrack_image_repository: 192.168.56.1:5050/diary
+studenttrack_nginx_image: 192.168.56.1:5050/diary-nginx
