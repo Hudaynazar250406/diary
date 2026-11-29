@@ -28,6 +28,7 @@ services:
       POSTGRES_HOST: db
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY}
       APP_VERSION: ${APP_VERSION:?Set APP_VERSION}
+      IMAGE_DIGEST: ${IMAGE_DIGEST:-}
       APP_PORT: 5000
       FLASK_ENV: production
     expose: ["5000"]

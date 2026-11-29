@@ -1,24 +1,33 @@
 #!/usr/bin/env bash
+# Возврат предыдущей успешной версии (или явно указанного тега).
+#
+# По умолчанию берётся .release-state.previous — версия, которая работала
+# до текущего релиза. Явный тег можно задать через ROLLBACK_TAG.
 set -eu
 
 ENV_FILE="${DEPLOY_ENV_FILE:?Set DEPLOY_ENV_FILE}"
 COMPOSE_FILE="${COMPOSE_FILE:-deploy/docker-compose.deploy.yml}"
 STATE_FILE="${RELEASE_STATE_FILE:-.release-state}"
+PREVIOUS_FILE="${STATE_FILE}.previous"
 ROLLBACK_TAG="${ROLLBACK_TAG:-}"
 
 [ -f "$ENV_FILE" ] || { echo "Deployment env file not found: $ENV_FILE" >&2; exit 1; }
-[ -n "$ROLLBACK_TAG" ] || [ -f "$STATE_FILE" ] || {
-  echo "No saved release found; set ROLLBACK_TAG explicitly" >&2
-  exit 1
-}
 
 set -a
 . "$ENV_FILE"
 set +a
 
 if [ -z "$ROLLBACK_TAG" ]; then
-  ROLLBACK_TAG="$(cat "$STATE_FILE")"
+  if [ -f "$PREVIOUS_FILE" ]; then
+    ROLLBACK_TAG="$(cat "$PREVIOUS_FILE")"
+  elif [ -f "$STATE_FILE" ]; then
+    ROLLBACK_TAG="$(cat "$STATE_FILE")"
+  else
+    echo "No previous release recorded; set ROLLBACK_TAG explicitly" >&2
+    exit 1
+  fi
 fi
+
 case "$ROLLBACK_TAG" in
   release-[0-9]*|[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ;;
   *) echo "ROLLBACK_TAG must be release-* or a commit SHA" >&2; exit 1 ;;
@@ -26,9 +35,11 @@ esac
 
 export IMAGE_TAG="$ROLLBACK_TAG"
 export APP_VERSION="${ROLLBACK_VERSION:-$ROLLBACK_TAG}"
-export DEPLOY_ENV_FILE="$ENV_FILE"
 
 compose() { docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"; }
+
+# Откат использует релизный тег (иммутабельный). Digest-проверка не требуется:
+# тег release-* публикуется один раз и не перезаписывается.
 compose pull
 compose up -d --no-build --scale web=2
 
@@ -44,3 +55,4 @@ EXPECTED_VERSION="$APP_VERSION" scripts/release_smoke.sh
 
 printf '%s\n' "$ROLLBACK_TAG" > "${STATE_FILE}.tmp"
 mv "${STATE_FILE}.tmp" "$STATE_FILE"
+printf 'Rolled back to %s.\n' "$ROLLBACK_TAG"

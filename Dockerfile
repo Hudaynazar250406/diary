@@ -6,6 +6,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
+# Идентификатор коммита запекается в образ на сборке: /version сообщает его
+# без захардкоженной строки. При локальной сборке без аргумента — "unknown".
+ARG COMMIT_SHA=unknown
+ENV COMMIT_SHA=${COMMIT_SHA}
+
 WORKDIR /app
 
 # Обновление пакетов базового Debian: часть пакетов содержит уязвимости HIGH,
