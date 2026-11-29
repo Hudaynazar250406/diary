@@ -1,35 +1,29 @@
+variable "source_vm" {
+  description = "Базовая VM, с которой клонируется предэксплуатационная"
+  type        = string
+  default     = "app-server"
+}
+
 variable "vm_name" {
-  description = "Базовое имя предэксплуатационной VM"
+  description = "Имя создаваемой VM"
   type        = string
-  default     = "preprod"
+  default     = "preprod-tf"
 }
 
-variable "vm_count" {
-  description = "Количество VM (обычно одна)"
-  type        = number
-  default     = 1
-}
-
-variable "box_url" {
-  description = "URL или локальный путь к базовому образу (Vagrant box / .box)"
+variable "static_ip" {
+  description = "Статический host-only IP создаваемой VM"
   type        = string
-  default     = "https://app.vagrantup.com/ubuntu/boxes/22.04"
+  default     = "192.168.56.12"
 }
 
-variable "cpus" {
-  description = "Количество vCPU"
+variable "nat_port" {
+  description = "Порт NAT-проброса для первого подключения (bootstrap)"
   type        = number
-  default     = 2
+  default     = 2227
 }
 
-variable "memory_mb" {
-  description = "Объём RAM в МБ"
-  type        = number
-  default     = 2048
-}
-
-variable "hostonly_interface" {
-  description = "Имя host-only адаптера VirtualBox на хосте"
+variable "ssh_key" {
+  description = "Приватный SSH-ключ (Windows-путь) для подключения к клону"
   type        = string
-  default     = "VirtualBox Host-Only Ethernet Adapter"
+  default     = "C:/Users/User/.ssh/studenttrack-preprod/ci_deploy_ed25519"
 }
