@@ -716,7 +716,7 @@ ansible-deploy:
     - |
       ansible-playbook -i ansible/inventory/preproduction ansible/site.yml \
         --vault-password-file /tmp/vault_pass \
-        --extra-vars "studenttrack_image_tag=${CI_COMMIT_TAG:-release-18} studenttrack_app_version=${CI_COMMIT_TAG:-release-18}"
+        --extra-vars "studenttrack_deploy=true studenttrack_run_smoke=true studenttrack_image_tag=${CI_COMMIT_TAG:-release-18} studenttrack_app_version=${CI_COMMIT_TAG:-release-18}"
 
 # Ручной возврат предыдущей успешной версии. Тот же resource_group, что и deploy.
 rollback_preproduction:
