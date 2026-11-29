@@ -27,9 +27,7 @@ def test_create_admin_command(
 
         assert user is not None
         assert user.role == User.ROLE_ADMIN
-        assert user.check_password(
-            "password123"
-        ) is True
+        assert user.check_password("password123") is True
 
 
 def test_create_admin_rejects_short_password(

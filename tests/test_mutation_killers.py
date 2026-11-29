@@ -3,10 +3,12 @@
 Каждый тест точечно закрывает то, что показал pytest-gremlins
 в отчёте: границы валидации, методы модели User, семестры.
 """
+
 from app.models.user import User
 
 
 # ---------------------------------------------------------------- User methods
+
 
 def test_user_has_role_returns_true_for_matching_role(app):
     """User.has_role возвращает True для совпадающей роли."""
@@ -52,6 +54,7 @@ def test_user_set_password_hashes(app):
 
 
 # ---------------------------------------------------------------- Registration boundaries
+
 
 def test_register_username_too_short(anonymous_client, app):
     """username длиной 2 символа отклоняется (граница < 3)."""
@@ -197,6 +200,7 @@ def test_register_password_mismatch(anonymous_client, app):
 
 # ---------------------------------------------------------------- Study plan semester
 
+
 def test_create_study_plan_semester_zero_rejected(client, app):
     """семестр 0 отклоняется (< 1)."""
     from app.models.discipline import Discipline
@@ -239,6 +243,7 @@ def test_create_study_plan_semester_one_accepted(client, app):
 
 # ---------------------------------------------------------------- Grades boundaries
 
+
 def test_create_grade_zero_rejected(client, app):
     """оценка 0 отклоняется (value < 1)."""
     from app.models.discipline import Discipline
@@ -255,9 +260,7 @@ def test_create_grade_zero_rejected(client, app):
         student = Student(full_name="Zero Grade", group_id=group.id)
         db_session.add(student)
         db_session.commit()
-        db_session.add(
-            StudyPlan(group_id=group.id, discipline_id=disc.id, semester=1)
-        )
+        db_session.add(StudyPlan(group_id=group.id, discipline_id=disc.id, semester=1))
         db_session.commit()
         sid, did = student.id, disc.id
 
@@ -284,9 +287,7 @@ def test_create_grade_six_rejected(client, app):
         student = Student(full_name="Six Grade", group_id=group.id)
         db_session.add(student)
         db_session.commit()
-        db_session.add(
-            StudyPlan(group_id=group.id, discipline_id=disc.id, semester=1)
-        )
+        db_session.add(StudyPlan(group_id=group.id, discipline_id=disc.id, semester=1))
         db_session.commit()
         sid, did = student.id, disc.id
 
@@ -298,6 +299,7 @@ def test_create_grade_six_rejected(client, app):
 
 
 # ---------------------------------------------------------------- Schedule boundaries
+
 
 def test_create_schedule_weekday_zero_rejected(client, app):
     """weekday 0 отклоняется (< 1)."""
@@ -311,9 +313,7 @@ def test_create_schedule_weekday_zero_rejected(client, app):
         db_session = __import__("app.extensions", fromlist=["db"]).db.session
         db_session.add_all([group, disc])
         db_session.commit()
-        db_session.add(
-            StudyPlan(group_id=group.id, discipline_id=disc.id, semester=1)
-        )
+        db_session.add(StudyPlan(group_id=group.id, discipline_id=disc.id, semester=1))
         db_session.commit()
         gid, did = group.id, disc.id
 
@@ -342,9 +342,7 @@ def test_create_schedule_weekday_eight_rejected(client, app):
         db_session = __import__("app.extensions", fromlist=["db"]).db.session
         db_session.add_all([group, disc])
         db_session.commit()
-        db_session.add(
-            StudyPlan(group_id=group.id, discipline_id=disc.id, semester=1)
-        )
+        db_session.add(StudyPlan(group_id=group.id, discipline_id=disc.id, semester=1))
         db_session.commit()
         gid, did = group.id, disc.id
 
@@ -373,9 +371,7 @@ def test_create_schedule_end_equal_start_rejected(client, app):
         db_session = __import__("app.extensions", fromlist=["db"]).db.session
         db_session.add_all([group, disc])
         db_session.commit()
-        db_session.add(
-            StudyPlan(group_id=group.id, discipline_id=disc.id, semester=1)
-        )
+        db_session.add(StudyPlan(group_id=group.id, discipline_id=disc.id, semester=1))
         db_session.commit()
         gid, did = group.id, disc.id
 

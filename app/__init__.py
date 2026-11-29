@@ -5,6 +5,7 @@ from app.extensions import db, migrate
 from app.errors import register_error_handlers
 
 from app.routes.health import health_bp
+from app.routes.version import version_bp
 from app.routes.disciplines import disciplines_bp
 from app.routes.study_plans import study_plans_bp
 from app.routes.groups import groups_bp
@@ -23,8 +24,7 @@ def create_app(config_class=Config):
     app = Flask(__name__)
     app.config.from_object(config_class)
     secret_key = app.config.get("SECRET_KEY")
-    if (not app.config.get("TESTING") and not app.config.get("DEBUG")
-            and (not secret_key or len(secret_key) < 32)):
+    if not app.config.get("TESTING") and not app.config.get("DEBUG") and (not secret_key or len(secret_key) < 32):
         raise RuntimeError("Production requires a SECRET_KEY of at least 32 characters")
 
     db.init_app(app)
@@ -32,6 +32,7 @@ def create_app(config_class=Config):
     register_error_handlers(app)
 
     app.register_blueprint(health_bp)
+    app.register_blueprint(version_bp)
     app.register_blueprint(disciplines_bp)
     app.register_blueprint(study_plans_bp)
     app.register_blueprint(groups_bp)

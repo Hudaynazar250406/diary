@@ -53,6 +53,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env}
       POSTGRES_HOST: db
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+      APP_VERSION: ${APP_VERSION:-dev}
       APP_PORT: 5000
       FLASK_ENV: production
     expose:

@@ -13,9 +13,7 @@ class Group(db.Model):
     study_plans = db.relationship("StudyPlan", back_populates="group")
     schedules = db.relationship("Schedule", back_populates="group")
 
-    __table_args__ = (
-        db.UniqueConstraint("group_name", "year", name="uq_group_name_year"),
-    )
+    __table_args__ = (db.UniqueConstraint("group_name", "year", name="uq_group_name_year"),)
 
     def to_dict(self):
         return {

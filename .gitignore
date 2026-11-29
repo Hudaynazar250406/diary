@@ -20,13 +20,31 @@ coverage.xml
 htmlcov/
 coverage/
 
+# Сгенерированные отчёты проверок (артефакты CI, не коммитятся)
+reports/out/*
+!reports/out/.gitkeep
+
 # БД
 instance/*.db
 instance/*.sqlite
 instance/*.sqlite3
 
-# Логи
-*.log
-backups/
+# Deploy environment and release state
+.env.deploy
+.release-state*
 
 .gremlins_cache/
+
+# Резервные копии БД содержат данные и в репозиторий не попадают
+backups/*.sql
+backups/*.dump
+
+# Файлы окружений развёртывания и наблюдаемости
+deploy/.env.deploy
+.env.deploy
+.env.observability
+
+# Ключи и окружение демонстрационного pre-production сервера
+deploy/target/.ssh/
+.env.target
+

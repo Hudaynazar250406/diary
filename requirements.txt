@@ -1,11 +1,20 @@
-Flask==3.1.3
-Flask-SQLAlchemy==3.1.1
-python-dotenv==1.2.2
-pytest==9.0.3
+# Зависимости локального окружения и CI.
+#
+# Runtime-часть подключается из requirements-prod.lock — того же файла,
+# по которому собирается образ (Dockerfile). Поэтому тесты и линтеры
+# выполняются ровно на тех версиях, которые поставляются в контейнере,
+# и расхождение вида «в тестах Flask 3.1.3, в образе 3.0.3» невозможно.
+#
+# Проверка согласованности: make deps-check (scripts/check_deps.py).
+
+-r requirements-prod.lock
+
+# --- инструменты локальных проверок и CI (в образ не попадают) ---
 flake8==7.3.0
+ruff==0.17.6
+bandit==1.9.4
+pip-audit==2.10.1
+pytest==9.0.3
 pytest-cov==7.0.0
 pytest-xdist==3.6.1
 pytest-gremlins==1.11.4
-# Используем доступную версию с бинарной сборкой:
-psycopg[binary]==3.3.6
-Flask-Migrate==4.1.0

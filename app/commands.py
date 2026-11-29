@@ -33,23 +33,17 @@ def create_admin(
     ).first()
 
     if existing_username is not None:
-        raise click.ClickException(
-            "Пользователь с таким username уже существует."
-        )
+        raise click.ClickException("Пользователь с таким username уже существует.")
 
     existing_email = User.query.filter_by(
         email=email,
     ).first()
 
     if existing_email is not None:
-        raise click.ClickException(
-            "Пользователь с таким email уже существует."
-        )
+        raise click.ClickException("Пользователь с таким email уже существует.")
 
     if len(password) < 8:
-        raise click.ClickException(
-            "Пароль должен содержать минимум 8 символов."
-        )
+        raise click.ClickException("Пароль должен содержать минимум 8 символов.")
 
     user = User(
         username=username,
@@ -62,9 +56,7 @@ def create_admin(
     db.session.add(user)
     db.session.commit()
 
-    click.echo(
-        f"Администратор {username} создан."
-    )
+    click.echo(f"Администратор {username} создан.")
 
 
 @click.command("set-role")
@@ -90,14 +82,10 @@ def set_role(
     ).first()
 
     if user is None:
-        raise click.ClickException(
-            "Пользователь не найден."
-        )
+        raise click.ClickException("Пользователь не найден.")
 
     user.role = role.lower()
 
     db.session.commit()
 
-    click.echo(
-        f"Пользователю {username} назначена роль {user.role}."
-    )
+    click.echo(f"Пользователю {username} назначена роль {user.role}.")

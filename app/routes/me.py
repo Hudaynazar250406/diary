@@ -56,11 +56,15 @@ def my_grades():
 def my_disciplines():
     student = get_current_student()
 
-    plans = StudyPlan.query.filter_by(
-        group_id=student.group_id,
-    ).order_by(
-        StudyPlan.semester.asc(),
-    ).all()
+    plans = (
+        StudyPlan.query.filter_by(
+            group_id=student.group_id,
+        )
+        .order_by(
+            StudyPlan.semester.asc(),
+        )
+        .all()
+    )
 
     result = []
 
@@ -86,12 +90,16 @@ def my_disciplines():
 def my_schedule():
     student = get_current_student()
 
-    lessons = Schedule.query.filter_by(
-        group_id=student.group_id,
-    ).order_by(
-        Schedule.weekday.asc(),
-        Schedule.start_time.asc(),
-    ).all()
+    lessons = (
+        Schedule.query.filter_by(
+            group_id=student.group_id,
+        )
+        .order_by(
+            Schedule.weekday.asc(),
+            Schedule.start_time.asc(),
+        )
+        .all()
+    )
 
     weekdays = {
         1: "Понедельник",

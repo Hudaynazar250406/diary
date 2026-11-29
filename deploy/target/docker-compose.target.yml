@@ -1,0 +1,18 @@
+# Pre-production сервер для ЛР6: отдельная учётная запись deploy + SSH по ключу.
+# Docker CLI внутри контейнера управляет демоном хоста через проброшенный сокет,
+# поэтому развёртывание идёт ровно теми же командами deploy.sh, что и на реальной машине.
+services:
+  preprod:
+    build: .
+    image: studenttrack-preprod:1.0.0
+    container_name: studenttrack-preprod
+    restart: unless-stopped
+    ports:
+      - "${PREPROD_SSH_PORT:-2222}:22"
+    environment:
+      AUTHORIZED_KEY: ${DEPLOY_AUTHORIZED_KEY:?Set DEPLOY_AUTHORIZED_KEY}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ../..:/srv/diary
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

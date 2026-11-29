@@ -157,9 +157,7 @@ def test_schedule_requires_discipline_in_study_plan(
         schedule_seed,
     )
 
-    payload["discipline_id"] = (
-        schedule_seed["outside_discipline_id"]
-    )
+    payload["discipline_id"] = schedule_seed["outside_discipline_id"]
 
     response = teacher_client.post(
         "/schedules",

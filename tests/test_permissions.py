@@ -102,10 +102,16 @@ def test_user_has_role(app):
             role=User.ROLE_TEACHER,
         )
 
-        assert user.has_role(
-            User.ROLE_TEACHER,
-        ) is True
+        assert (
+            user.has_role(
+                User.ROLE_TEACHER,
+            )
+            is True
+        )
 
-        assert user.has_role(
-            User.ROLE_ADMIN,
-        ) is False
+        assert (
+            user.has_role(
+                User.ROLE_ADMIN,
+            )
+            is False
+        )

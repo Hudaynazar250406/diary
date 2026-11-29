@@ -65,10 +65,7 @@ def test_get_discipline_by_id(client):
     )
 
     assert response.status_code == 200
-    assert (
-        response.get_json()["discipline_name"]
-        == "History"
-    )
+    assert response.get_json()["discipline_name"] == "History"
 
 
 def test_get_nonexistent_discipline(client):
@@ -95,10 +92,7 @@ def test_update_discipline(client):
     )
 
     assert response.status_code == 200
-    assert (
-        response.get_json()["discipline_name"]
-        == "New"
-    )
+    assert response.get_json()["discipline_name"] == "New"
 
 
 def test_delete_discipline(client):
