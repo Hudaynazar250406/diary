@@ -33,6 +33,10 @@ case "$ROLLBACK_TAG" in
   *) echo "ROLLBACK_TAG must be release-* or a commit SHA" >&2; exit 1 ;;
 esac
 
+# Версия, с которой откатываемся, становится предыдущей.
+previous_state=""
+if [ -f "$STATE_FILE" ]; then previous_state="$(cat "$STATE_FILE")"; fi
+
 export IMAGE_TAG="$ROLLBACK_TAG"
 export APP_VERSION="${ROLLBACK_VERSION:-$ROLLBACK_TAG}"
 
@@ -44,6 +48,9 @@ compose() { docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"; }
 # образ БД уже есть локально и не зависит от внешнего Docker Hub.
 docker pull "${IMAGE_REPOSITORY}:${ROLLBACK_TAG}"
 docker pull "${NGINX_IMAGE}:${ROLLBACK_TAG}"
+# Digest откатываемого образа тоже попадает в /version.
+export IMAGE_DIGEST="$(docker image inspect "${IMAGE_REPOSITORY}:${ROLLBACK_TAG}" --format '{{index .RepoDigests 0}}')"
+export IMAGE_DIGEST="${IMAGE_DIGEST##*@}"
 compose up -d --no-build --scale web=2
 
 for attempt in $(seq 1 60); do
@@ -56,6 +63,9 @@ done
 BASE_URL="${BASE_URL:-http://127.0.0.1:${NGINX_PORT:-8080}}" \
 EXPECTED_VERSION="$APP_VERSION" scripts/release_smoke.sh
 
+if [ -n "$previous_state" ] && [ "$previous_state" != "$ROLLBACK_TAG" ]; then
+  printf '%s\n' "$previous_state" > "${PREVIOUS_FILE}"
+fi
 printf '%s\n' "$ROLLBACK_TAG" > "${STATE_FILE}.tmp"
 mv "${STATE_FILE}.tmp" "$STATE_FILE"
 printf 'Rolled back to %s.\n' "$ROLLBACK_TAG"
