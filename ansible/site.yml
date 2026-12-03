@@ -22,6 +22,8 @@
 - name: Registry VM (образы + TLS + auth)
   hosts: registry
   become: true
+  vars_files:
+    - group_vars/secrets.yml
   roles:
     - role: common
     - role: users
@@ -31,6 +33,8 @@
 - name: Runner VM (execution plane)
   hosts: runner
   become: true
+  vars_files:
+    - group_vars/secrets.yml
   roles:
     - role: common
     - role: users

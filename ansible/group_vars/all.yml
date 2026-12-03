@@ -1,25 +1,35 @@
 ---
 # Общие переменные multi-VM архитектуры (без секретов).
 
-# GitLab (control plane)
+# --- общие для всех хостов (роли common/users/docker) ---
+studenttrack_user: studenttrack
+studenttrack_root: /opt/studenttrack
+studenttrack_compose_file: docker-compose.deploy.yml
+studenttrack_required_packages:
+  - ca-certificates
+  - curl
+  - docker.io
+  - docker-compose-v2
+
+# --- GitLab (control plane) ---
 gitlab_host: "192.168.56.20"
 gitlab_external_url: "http://192.168.56.20:8929"
 gitlab_ssh_port: 2222
 gitlab_registry_port: 5050
 
-# Отдельный registry
+# --- отдельный registry ---
 registry_hostname: "192.168.56.22"
 registry_port: 5050
 registry_user: "ci"
-# registry_password  -> vault_registry_password (secrets.yml)
+# registry_password -> vault_registry_password (group_vars/secrets.yml, Vault)
 
-# Runner
+# --- Runner ---
 runner_gitlab_url: "http://192.168.56.20:8929"
 runner_tag: "lab5-python"
 runner_concurrent: 1
-# runner_token -> vault_runner_token (secrets.yml)
+# runner_token -> vault_runner_token (group_vars/secrets.yml, Vault)
 
-# Preprod
+# --- Preprod (цель CD) ---
 studenttrack_image_repository: "192.168.56.22:5050/diary"
 studenttrack_nginx_image: "192.168.56.22:5050/diary-nginx"
 studenttrack_environment: preproduction
