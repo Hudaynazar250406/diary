@@ -1,0 +1,19 @@
+---
+services:
+  registry:
+    image: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+    container_name: registry
+    restart: unless-stopped
+    ports:
+      - "{{ registry_port }}:5000"
+    volumes:
+      - /srv/registry/data:/var/lib/registry
+      - /srv/registry/auth:/auth:ro
+      - /srv/registry/certs:/certs:ro
+    environment:
+      REGISTRY_HTTP_TLS_CERTIFICATE: /certs/domain.crt
+      REGISTRY_HTTP_TLS_KEY: /certs/domain.key
+      REGISTRY_AUTH: htpasswd
+      REGISTRY_AUTH_HTPASSWD_REALM: Registry
+      REGISTRY_AUTH_HTPASSWD_PATH: /auth/htpasswd
+      REGISTRY_HTTP_ADDR: 0.0.0.0:5000

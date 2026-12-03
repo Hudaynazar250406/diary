@@ -1,9 +1,9 @@
-output "vm_name" {
-  description = "Имя созданной VM"
-  value       = var.vm_name
+output "vm_ips" {
+  description = "Host-only IP созданных VM (для Ansible-инвентаря)"
+  value       = { for k, v in local.vms : k => v.ip }
 }
 
-output "vm_ip" {
-  description = "Host-only IP созданной VM (для Ansible-инвентаря)"
-  value       = var.static_ip
+output "vm_names" {
+  description = "Имена VM"
+  value       = [for k in keys(local.vms) : "lab7-${k}"]
 }

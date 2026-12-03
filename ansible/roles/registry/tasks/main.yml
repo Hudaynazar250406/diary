@@ -1,0 +1,57 @@
+---
+# Отдельный registry:2 с TLS и htpasswd-аутентификацией.
+- name: Create registry directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - /srv/registry
+    - /srv/registry/data
+    - /srv/registry/auth
+    - /srv/registry/certs
+
+- name: Create htpasswd for registry
+  ansible.builtin.shell: |
+    set -eu
+    command -v htpasswd >/dev/null 2>&1 || { apt-get update && apt-get install -y apache2-utils; }
+    htpasswd -Bbn '{{ registry_user }}' '{{ registry_password }}' > /srv/registry/auth/htpasswd
+    chmod 600 /srv/registry/auth/htpasswd
+  args:
+    creates: /srv/registry/auth/htpasswd
+
+- name: Generate self-signed TLS certificate
+  ansible.builtin.shell: |
+    set -eu
+    openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
+      -keyout /srv/registry/certs/domain.key \
+      -out /srv/registry/certs/domain.crt \
+      -subj "/CN={{ registry_hostname }}"
+  args:
+    creates: /srv/registry/certs/domain.crt
+
+- name: Install registry compose file
+  ansible.builtin.template:
+    src: docker-compose.registry.yml.j2
+    dest: /srv/registry/docker-compose.yml
+    mode: "0644"
+
+- name: Start registry
+  ansible.builtin.command:
+    cmd: docker compose up -d --no-build
+    chdir: /srv/registry
+  register: registry_up
+  changed_when: registry_up.rc == 0
+
+- name: Wait for registry health
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:{{ registry_port }}/v2/"
+    user: "{{ registry_user }}"
+    password: "{{ registry_password }}"
+    status_code: 200
+    validate_certs: false
+  register: registry_health
+  until: registry_health.status == 200
+  retries: 30
+  delay: 5
+  changed_when: false

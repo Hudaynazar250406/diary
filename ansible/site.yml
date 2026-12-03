@@ -1,5 +1,43 @@
 ---
-- name: Prepare StudentTrack hosts
+# Провижининг «правильной» multi-VM архитектуры ЛР7.
+#
+# Каждая группа хостов получает свои роли:
+#   gitlab   — GitLab CE + встроенный Container Registry
+#   registry — отдельный registry:2 (TLS + htpasswd)
+#   runner   — GitLab Runner (docker executor)
+#   app      — preprod: Docker + StudentTrack + smoke
+#
+# Запуск:
+#   ansible-playbook -i inventory/preproduction site.yml \
+#     --vault-password-file ~/.studenttrack_vault_pass
+- name: GitLab VM (control plane)
+  hosts: gitlab
+  become: true
+  roles:
+    - role: common
+    - role: users
+    - role: docker
+    - role: gitlab
+
+- name: Registry VM (образы + TLS + auth)
+  hosts: registry
+  become: true
+  roles:
+    - role: common
+    - role: users
+    - role: docker
+    - role: registry
+
+- name: Runner VM (execution plane)
+  hosts: runner
+  become: true
+  roles:
+    - role: common
+    - role: users
+    - role: docker
+    - role: runner
+
+- name: Preprod VM (цель CD)
   hosts: app
   become: true
   vars_files:

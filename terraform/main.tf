@@ -1,35 +1,40 @@
-# Terraform: создание предэксплуатационной VM в VirtualBox.
+# Terraform: создание 4 VM для правильной архитектуры ЛР7
+# (GitLab-VM + runner-VM + registry-VM + preprod-VM).
 #
-# Провайдер terra-farm/virtualbox (alpha) несовместим с VirtualBox 7.2,
-# поэтому VM создаётся через local-exec + VBoxManage (тот же способ, что
-# используется вручную). Скрипт create_vm.ps1 клонирует базовую VM и сам
-# настраивает её (netplan, hostname, sudo) — без ручных действий.
-#
-# Используется встроенный ресурс terraform_data (Terraform >= 1.4),
-# поэтому init не требует загрузки провайдеров.
-#
-# Разделение ответственности:
-#   - Terraform создаёт/удаляет инфраструктуру (VM);
-#   - Ansible (../ansible/) настраивает приложение.
+# VM создаются через local-exec + VBoxManage (провайдер terra-farm/virtualbox
+# несовместим с VirtualBox 7.2). Скрипт create_vm.ps1 сначала делает
+# «золотую базу» (клон app-server), затем клонирует её для каждой VM.
 
 terraform {
   required_version = ">= 1.4"
 }
 
-resource "terraform_data" "preprod_vm" {
+locals {
+  # ip       — host-only адрес;
+  # ram      — память VM (МБ);
+  # nat_port — порт NAT для первоначального подключения.
+  vms = {
+    gitlab   = { ip = "192.168.56.20", ram = 2048, nat_port = 2230 }
+    registry = { ip = "192.168.56.22", ram = 512, nat_port = 2231 }
+    runner   = { ip = "192.168.56.21", ram = 1024, nat_port = 2232 }
+    preprod  = { ip = "192.168.56.23", ram = 1024, nat_port = 2233 }
+  }
+}
+
+resource "terraform_data" "vm" {
+  for_each = local.vms
+
   triggers_replace = {
-    target_vm = var.vm_name
-    static_ip = var.static_ip
+    vm_name   = "lab7-${each.key}"
+    static_ip = each.value.ip
   }
 
   provisioner "local-exec" {
-    # pwsh (7) корректно парсит скрипт; VBoxManage и 127.0.0.1 (NAT)
-    # доступны только с хоста, поэтому путь конвертируется из WSL в Windows.
-    command = "pwsh -NoProfile -ExecutionPolicy Bypass -File \"$(wslpath -w ${path.module}/create_vm.ps1)\" -SourceVm '${var.source_vm}' -TargetVm '${var.vm_name}' -StaticIp '${var.static_ip}' -NatPort ${var.nat_port} -SshKey '${var.ssh_key}'"
+    command = "pwsh -NoProfile -ExecutionPolicy Bypass -File \"$(wslpath -w ${path.module}/create_vm.ps1)\" -TargetVm 'lab7-${each.key}' -StaticIp '${each.value.ip}' -NatPort ${each.value.nat_port} -MemoryMb ${each.value.ram} -SshKey '${var.ssh_key}'"
   }
 
   provisioner "local-exec" {
     when    = destroy
-    command = "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"& 'C:\\Program Files\\Oracle\\VirtualBox\\VBoxManage.exe' controlvm '${self.triggers_replace.target_vm}' poweroff; Start-Sleep 3; & 'C:\\Program Files\\Oracle\\VirtualBox\\VBoxManage.exe' unregistervm '${self.triggers_replace.target_vm}' --delete\""
+    command = "pwsh -NoProfile -ExecutionPolicy Bypass -Command \"& 'C:\\Program Files\\Oracle\\VirtualBox\\VBoxManage.exe' controlvm '${self.triggers_replace.vm_name}' poweroff 2>\\$null; Start-Sleep 3; & 'C:\\Program Files\\Oracle\\VirtualBox\\VBoxManage.exe' unregistervm '${self.triggers_replace.vm_name}' --delete 2>\\$null\""
   }
 }
