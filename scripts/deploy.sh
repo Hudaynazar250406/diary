@@ -66,11 +66,12 @@ export NGINX_PORT="${NGINX_PORT:-8080}"
 # БД и nginx — стабильные (общие для слотов).
 compose up -d --no-build db nginx
 
-# Накатываем релиз в НЕАКТИВНЫЙ слот.
-compose up -d --no-build "web-${target}"
+# Миграции — one-shot ДО запуска приложения, чтобы новый код не стартовал на
+# несовместимой схеме (expand/contract). Контейнер приложения ещё не поднят.
+compose run --rm --no-deps "web-${target}" python -m flask --app run db upgrade
 
-# Миграции — один раз на релиз (в слоте target, до переключения трафика).
-compose exec -T "web-${target}" python -m flask --app run db upgrade
+# Накатываем релиз в НЕАКТИВНЫЙ слот (приложение стартует уже на новой схеме).
+compose up -d --no-build "web-${target}"
 
 # Ждём, пока новый слот станет healthy.
 healthy=""

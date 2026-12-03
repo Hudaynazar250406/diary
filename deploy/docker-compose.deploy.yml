@@ -5,9 +5,9 @@ name: studenttrack-release
 
 services:
   db:
-    # БД тоже притягивается из локального registry (не из Docker Hub):
-    # сервер не должен зависеть от внешнего DNS при развёртывании/откате.
-    image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+    # Образ БД фиксирован digest'ом. Можно переопределить DB_IMAGE (например,
+    # если postgres лежит в локальном registry) — единая точка конфигурации.
+    image: ${DB_IMAGE:-postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea}
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
