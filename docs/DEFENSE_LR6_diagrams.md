@@ -25,10 +25,10 @@ flowchart TD
   S --> CC[container-check]
   CC --> B[build → trivy-image]
   B --> P[publish: SHA + release-tag]
-  P --> DP[deploy_preproduction — manual]
-  DP --> V[verify_preproduction — auto]
-  V -->|ok| DONE[Принято]
-  V -->|fail| RB[rollback_preproduction — manual]
+  P --> DP[deploy_preproduction — auto по release-*, manual из main]
+  DP -->|проверка внутри deploy.sh ok| DONE[Принято]
+  DP -->|fail| AR[автооткат к принятой версии, job красный]
+  DONE -.->|решили вернуть| RB[rollback_preproduction — manual]
 ```
 
 ## Логика deploy.sh
@@ -39,14 +39,16 @@ flowchart TD
   B -->|нет| X1[exit 1]
   B -->|да| C{IMAGE_TAG валиден?}
   C -->|нет| X2[exit 1]
-  C -->|да| D[compose pull]
+  C -->|да| D[docker pull по digest]
+  D -->|registry/digest недоступен| X3[exit 1, ничего не запущено]
   D --> E[compose up -d --no-build --scale web=2]
   E --> F{4 контейнера healthy?}
-  F -->|нет| X3[exit 1]
+  F -->|нет| R[NOT accepted → rollback.sh к принятой версии, exit 1]
   F -->|да| G[flask db upgrade]
+  G -->|ошибка| R
   G --> H[release_smoke.sh]
   H -->|ok| I[записать .release-state, exit 0]
-  H -->|fail| J[state не менять, exit 1 + команда rollback]
+  H -->|fail| R
 ```
 
 ## Логика rollback
@@ -66,7 +68,7 @@ flowchart LR
   A[БД остановлена] --> B[/health = 200, /register = 200]
   B --> C[smoke: POST /register]
   C --> D[HTTP 500]
-  D --> E[релиз не принят]
+  D --> E[релиз не принят → автооткат]
 ```
 
 ## Картинки
