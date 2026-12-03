@@ -1,10 +1,13 @@
 name: studenttrack-release
 
+# Blue-green раскладка: два слота web (blue/green), nginx переключает
+# upstream на активный слот. БД общая.
+
 services:
   db:
     # БД тоже притягивается из локального registry (не из Docker Hub):
     # сервер не должен зависеть от внешнего DNS при развёртывании/откате.
-    image: 192.168.56.1:5050/library/postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+    image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
@@ -20,7 +23,32 @@ services:
       retries: 12
       start_period: 10s
 
-  web:
+  web-blue:
+    image: ${IMAGE_REPOSITORY:?Set IMAGE_REPOSITORY}:${IMAGE_TAG:?Set IMAGE_TAG}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
+      POSTGRES_HOST: db
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY}
+      APP_VERSION: ${APP_VERSION:?Set APP_VERSION}
+      IMAGE_DIGEST: ${IMAGE_DIGEST:-}
+      APP_PORT: 5000
+      FLASK_ENV: production
+    expose: ["5000"]
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5000/health')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  web-green:
     image: ${IMAGE_REPOSITORY:?Set IMAGE_REPOSITORY}:${IMAGE_TAG:?Set IMAGE_TAG}
     restart: unless-stopped
     environment:
@@ -48,9 +76,9 @@ services:
   nginx:
     image: ${NGINX_IMAGE:?Set NGINX_IMAGE}:${IMAGE_TAG:?Set IMAGE_TAG}
     restart: unless-stopped
-    depends_on:
-      web:
-        condition: service_healthy
+    volumes:
+      # Переключатель blue-green: какой слот обслуживает трафик.
+      - ./upstream.conf:/etc/nginx/conf.d/upstream.conf:ro
     ports:
       - "${NGINX_PORT:-8080}:80"
     networks: [frontend, backend]
