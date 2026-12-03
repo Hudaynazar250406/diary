@@ -15,9 +15,15 @@ STATE_FILE="${RELEASE_STATE_FILE:-.release-state}"
 [ -f "$ENV_FILE" ] || { echo "Deployment env file not found: $ENV_FILE" >&2; exit 1; }
 [ -f "$COMPOSE_FILE" ] || { echo "Compose file not found: $COMPOSE_FILE" >&2; exit 1; }
 
+# Параметры релиза, переданные pipeline явно, важнее значений из env-файла:
+# иначе тег/digest из файла молча подменили бы разворачиваемую версию.
+release_overrides="$(export -p | grep -E '^declare -x (IMAGE_REPOSITORY|NGINX_IMAGE|IMAGE_TAG|APP_VERSION|IMAGE_DIGEST|NGINX_DIGEST)=' || true)"
+
 set -a
 . "$ENV_FILE"
 set +a
+
+eval "$release_overrides"
 
 : "${IMAGE_REPOSITORY:?Set IMAGE_REPOSITORY}"
 : "${NGINX_IMAGE:?Set NGINX_IMAGE}"
@@ -41,6 +47,19 @@ compose() { docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"; }
 previous=""
 if [ -f "$STATE_FILE" ]; then previous="$(cat "$STATE_FILE")"; fi
 
+# Любая проверка после запуска контейнеров (healthcheck, миграции, smoke)
+# отклоняет релиз: принятая версия не меняется, работающим снова становится
+# предыдущий успешный релиз.
+reject() {
+  printf 'Release %s is NOT accepted: %s.\n' "$IMAGE_TAG" "$1" >&2
+  if [ -n "$previous" ] && [ "$previous" != "$IMAGE_TAG" ]; then
+    printf 'Rolling back to previous release %s ...\n' "$previous" >&2
+    DEPLOY_ENV_FILE="$ENV_FILE" ROLLBACK_TAG="$previous" bash scripts/rollback.sh \
+      || printf 'Rollback to %s FAILED, manual action required.\n' "$previous" >&2
+  fi
+  exit 1
+}
+
 # Притягиваем ровно те digest'ы, которые прошли CI-проверки, и помечаем их
 # локальным тегом для compose. Сборки на сервере нет.
 docker pull "${IMAGE_REPOSITORY}@${IMAGE_DIGEST}"
@@ -50,29 +69,23 @@ docker tag "${NGINX_IMAGE}@${NGINX_DIGEST}" "${NGINX_IMAGE}:${IMAGE_TAG}"
 
 export IMAGE_REPOSITORY IMAGE_TAG APP_VERSION IMAGE_DIGEST NGINX_IMAGE NGINX_DIGEST
 
-compose up -d --no-build --scale web=2
+# compose up сам ждёт healthy у зависимостей (nginx ждёт web) и падает,
+# если контейнер стал unhealthy.
+compose up -d --no-build --scale web=2 || { compose ps; reject "containers failed healthcheck"; }
 
 for attempt in $(seq 1 60); do
-  if compose ps --status running --format '{{.Health}}' | grep -q '^healthy$' \
-      && [ "$(compose ps --status running --format '{{.Health}}' | grep -c '^healthy$')" -ge 4 ]; then
+  if [ "$(compose ps --status running --format '{{.Health}}' | grep -c '^healthy$')" -ge 4 ]; then
     break
   fi
-  [ "$attempt" -eq 60 ] && { compose ps; exit 1; }
+  [ "$attempt" -eq 60 ] && { compose ps; reject "containers are not healthy"; }
   sleep 2
 done
 
 # Миграции — один раз на релиз и до smoke-проверки.
-compose exec -T --index 1 web python -m flask --app run db upgrade
+compose exec -T --index 1 web python -m flask --app run db upgrade || reject "migrations failed"
 
-if ! BASE_URL="${BASE_URL:-http://127.0.0.1:${NGINX_PORT:-8080}}" \
-    EXPECTED_VERSION="$APP_VERSION" bash scripts/release_smoke.sh; then
-  printf 'Release %s is NOT accepted: smoke check failed.\n' "$IMAGE_TAG" >&2
-  if [ -n "$previous" ] && [ "$previous" != "$IMAGE_TAG" ]; then
-    printf 'Rolling back to previous release %s ...\n' "$previous" >&2
-    DEPLOY_ENV_FILE="$ENV_FILE" ROLLBACK_TAG="$previous" bash scripts/rollback.sh
-  fi
-  exit 1
-fi
+BASE_URL="${BASE_URL:-http://127.0.0.1:${NGINX_PORT:-8080}}" \
+  EXPECTED_VERSION="$APP_VERSION" bash scripts/release_smoke.sh || reject "smoke check failed"
 
 if [ -n "$previous" ] && [ "$previous" != "$IMAGE_TAG" ]; then
   printf '%s\n' "$previous" > "${STATE_FILE}.previous"

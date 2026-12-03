@@ -13,9 +13,14 @@ ROLLBACK_TAG="${ROLLBACK_TAG:-}"
 
 [ -f "$ENV_FILE" ] || { echo "Deployment env file not found: $ENV_FILE" >&2; exit 1; }
 
+# Явно переданный адрес registry важнее значения из env-файла (как в deploy.sh).
+registry_overrides="$(export -p | grep -E '^declare -x (IMAGE_REPOSITORY|NGINX_IMAGE)=' || true)"
+
 set -a
 . "$ENV_FILE"
 set +a
+
+eval "$registry_overrides"
 
 if [ -z "$ROLLBACK_TAG" ]; then
   if [ -f "$PREVIOUS_FILE" ]; then
