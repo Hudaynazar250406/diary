@@ -46,15 +46,18 @@ variables:
   # Тестовая БД в контейнерах проверок (не совпадает с рабочей БД приложения).
   TEST_DB_NAME: "studenttrack_test"
   TEST_DB_USER: "ci_user"
+  # Registry на отдельной VM (multi-VM архитектура ЛР7): self-signed TLS + htpasswd.
+  CUSTOM_REGISTRY: "192.168.56.22:5050"
+  CUSTOM_REGISTRY_IMAGE: "192.168.56.22:5050/diary"
 
 default:
   image: ${DOCKER_CLI_IMAGE}
   services:
     - name: ${DOCKER_DIND_IMAGE}
       alias: docker
-      # Registry развёрнут без TLS (basic auth — в ЛР7), поэтому демону DinD
-      # разрешено обращаться к нему по HTTP.
-      command: ["--insecure-registry=host.docker.internal:5050"]
+      # Registry — отдельная VM (192.168.56.22:5050) с self-signed TLS.
+      # insecure-registry позволяет демону DinD доверять этому сертификату.
+      command: ["--insecure-registry=192.168.56.22:5050"]
   tags: [lab5-python]
   interruptible: true
 
@@ -618,30 +621,30 @@ publish:
     - {job: image-scan, artifacts: false}
     - {job: build-images, artifacts: true}
   script:
-    - test -n "${CI_REGISTRY:-}" || { echo "CI_REGISTRY не задан" >&2; exit 1; }
-    - test -n "${CI_REGISTRY_IMAGE:-}" || { echo "CI_REGISTRY_IMAGE не задан" >&2; exit 1; }
+    - test -n "${CUSTOM_REGISTRY:-}" || { echo "CUSTOM_REGISTRY не задан" >&2; exit 1; }
+    - test -n "${CUSTOM_REGISTRY_IMAGE:-}" || { echo "CUSTOM_REGISTRY_IMAGE не задан" >&2; exit 1; }
     - export DOCKER_CONFIG="$(mktemp -d)"
     - trap 'rm -rf "$DOCKER_CONFIG"' EXIT
-    - printf '%s' "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin
+    - printf '%s' "$CUSTOM_REGISTRY_PASSWORD" | docker login "$CUSTOM_REGISTRY" --username "$CUSTOM_REGISTRY_USER" --password-stdin
     - docker load --input image-web.tar.gz
     - docker load --input image-nginx.tar.gz
     # Релизный тег добавляется только для защищённого Git-тега; SHA-тег
     # остаётся всегда и связывает образ с коммитом.
     - if [ -n "${CI_COMMIT_TAG:-}" ]; then release_tag="$CI_COMMIT_TAG"; else release_tag="$CI_COMMIT_SHA"; fi
-    - docker tag "studenttrack:${CI_COMMIT_SHA}" "${CI_REGISTRY_IMAGE}:${CI_COMMIT_SHA}"
-    - docker tag "studenttrack-nginx:${CI_COMMIT_SHA}" "${CI_REGISTRY_IMAGE}-nginx:${CI_COMMIT_SHA}"
-    - docker push "${CI_REGISTRY_IMAGE}:${CI_COMMIT_SHA}"
-    - docker push "${CI_REGISTRY_IMAGE}-nginx:${CI_COMMIT_SHA}"
+    - docker tag "studenttrack:${CI_COMMIT_SHA}" "${CUSTOM_REGISTRY_IMAGE}:${CI_COMMIT_SHA}"
+    - docker tag "studenttrack-nginx:${CI_COMMIT_SHA}" "${CUSTOM_REGISTRY_IMAGE}-nginx:${CI_COMMIT_SHA}"
+    - docker push "${CUSTOM_REGISTRY_IMAGE}:${CI_COMMIT_SHA}"
+    - docker push "${CUSTOM_REGISTRY_IMAGE}-nginx:${CI_COMMIT_SHA}"
     - if [ "$release_tag" != "$CI_COMMIT_SHA" ]; then
-        docker tag "studenttrack:${CI_COMMIT_SHA}" "${CI_REGISTRY_IMAGE}:${release_tag}";
-        docker tag "studenttrack-nginx:${CI_COMMIT_SHA}" "${CI_REGISTRY_IMAGE}-nginx:${release_tag}";
-        docker push "${CI_REGISTRY_IMAGE}:${release_tag}";
-        docker push "${CI_REGISTRY_IMAGE}-nginx:${release_tag}";
+        docker tag "studenttrack:${CI_COMMIT_SHA}" "${CUSTOM_REGISTRY_IMAGE}:${release_tag}";
+        docker tag "studenttrack-nginx:${CI_COMMIT_SHA}" "${CUSTOM_REGISTRY_IMAGE}-nginx:${release_tag}";
+        docker push "${CUSTOM_REGISTRY_IMAGE}:${release_tag}";
+        docker push "${CUSTOM_REGISTRY_IMAGE}-nginx:${release_tag}";
       fi
     # Digest'ы опубликованных образов фиксируются и используются CD: deploy
     # притягивает именно эти digest'ы, сервер ничего не пересобирает.
-    - web_digest="$(docker image inspect "${CI_REGISTRY_IMAGE}:${release_tag}" --format '{{index .RepoDigests 0}}')"
-    - nginx_digest="$(docker image inspect "${CI_REGISTRY_IMAGE}-nginx:${release_tag}" --format '{{index .RepoDigests 0}}')"
+    - web_digest="$(docker image inspect "${CUSTOM_REGISTRY_IMAGE}:${release_tag}" --format '{{index .RepoDigests 0}}')"
+    - nginx_digest="$(docker image inspect "${CUSTOM_REGISTRY_IMAGE}-nginx:${release_tag}" --format '{{index .RepoDigests 0}}')"
     - >-
       printf 'RELEASE_TAG=%s\nIMAGE_DIGEST=%s\nNGINX_DIGEST=%s\n'
       "$release_tag" "${web_digest##*@}" "${nginx_digest##*@}" > reports/out/published-images.env
