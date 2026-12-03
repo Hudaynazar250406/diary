@@ -110,6 +110,10 @@ network:
   ethernets:
     enp0s3:
       dhcp4: true
+      dhcp4-overrides:
+        use-dns: false
+      nameservers:
+        addresses: [8.8.8.8, 1.1.1.1]
     enp0s8:
       dhcp4: false
       addresses:

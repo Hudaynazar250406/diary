@@ -1,4 +1,14 @@
 ---
+# Docker daemon: доверие self-signed TLS registry (multi-VM ЛР7).
+- name: Configure Docker daemon (insecure registry for self-signed TLS)
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    mode: "0644"
+    content: |
+      {
+        "insecure-registries": ["{{ registry_hostname }}:{{ registry_port }}"]
+      }
+
 - name: Add application user to Docker group
   ansible.builtin.user:
     name: "{{ studenttrack_user }}"

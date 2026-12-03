@@ -33,6 +33,44 @@
     mode: "0600"
   when: studenttrack_deploy | bool
 
+# --- ЛР6-раскладка для CD (deploy_preproduction job) ---------------------
+# deploy_preproduction ожидает на узле scripts/deploy.sh, deploy/compose
+# и /etc/studenttrack/preprod.env. Это тоже часть IaC — никаких ручных копий.
+
+- name: Install deploy scripts (ЛР6 release-tool)
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../scripts/"
+    dest: "{{ studenttrack_root }}/scripts/"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0755"
+
+- name: Install deploy compose (ЛР6 release-tool)
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../deploy/"
+    dest: "{{ studenttrack_root }}/deploy/"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0644"
+
+- name: Create deploy env file (ЛР6 CD target)
+  ansible.builtin.template:
+    src: preprod.env.j2
+    dest: /etc/studenttrack/preprod.env
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0600"
+
+- name: Login to container registry as deploy user
+  ansible.builtin.command:
+    cmd: >
+      docker login {{ registry_hostname }}:{{ registry_port }}
+      --username {{ registry_user }} --password-stdin
+    stdin: "{{ registry_password }}"
+  become_user: "{{ deploy_user }}"
+  changed_when: false
+  when: registry_password is defined
+
 - name: Validate deployment configuration
   ansible.builtin.command:
     cmd: docker compose --env-file .env.deploy.example -f {{ studenttrack_compose_file }} config

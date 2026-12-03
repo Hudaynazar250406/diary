@@ -1,0 +1,3 @@
+---
+# Пароль root нового GitLab (для первичного bootstrap). Переопределяется Vault.
+gitlab_root_password: "Studenttrack!2026"

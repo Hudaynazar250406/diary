@@ -5,6 +5,11 @@
 studenttrack_user: studenttrack
 studenttrack_root: /opt/studenttrack
 studenttrack_compose_file: docker-compose.deploy.yml
+# Пользователь, под которым CD (deploy_preproduction) заходит по SSH.
+deploy_user: test
+postgres_user: studenttrack
+postgres_db: studenttrack
+nginx_port: 8080
 studenttrack_required_packages:
   - ca-certificates
   - curl

@@ -1,0 +1,55 @@
+---
+# Одноразовый bootstrap нового GitLab: root-пароль, проект `diary`, PAT,
+# и project-runner с тегом lab5-python. Кодифицирует то, что раньше делалось
+# руками через rails/API.
+- name: Install bootstrap ruby script
+  ansible.builtin.copy:
+    src: bootstrap.rb
+    dest: /tmp/gitlab_bootstrap.rb
+    mode: "0644"
+
+- name: Copy bootstrap script into GitLab container
+  ansible.builtin.command:
+    cmd: docker cp /tmp/gitlab_bootstrap.rb gitlab:/tmp/gitlab_bootstrap.rb
+  changed_when: false
+
+- name: Run GitLab bootstrap (project + PAT)
+  ansible.builtin.command:
+    cmd: docker exec -e BOOTSTRAP_ROOT_PASSWORD={{ gitlab_root_password }} gitlab gitlab-rails runner /tmp/gitlab_bootstrap.rb
+  register: bootstrap_run
+  changed_when: false
+
+- name: Extract bootstrap access token
+  ansible.builtin.set_fact:
+    bootstrap_token: "{{ bootstrap_run.stdout | regex_search('TOKEN=(\\S+)', '\\1') | first }}"
+
+- name: Create project runner via API
+  ansible.builtin.uri:
+    url: "{{ gitlab_external_url }}/api/v4/user/runners"
+    method: POST
+    body_format: form-urlencoded
+    body:
+      runner_type: project_type
+      project_id: "{{ bootstrap_run.stdout | regex_search('PROJECT_ID=(\\d+)', '\\1') | first }}"
+      description: lab7-runner
+      tag_list: "{{ runner_tag }}"
+      run_untagged: "false"
+    headers:
+      PRIVATE-TOKEN: "{{ bootstrap_token }}"
+    status_code:
+      - 200
+      - 201
+      - 400
+  register: runner_created
+  changed_when: runner_created.status in [200, 201]
+
+- name: Save runner authentication token for Vault
+  ansible.builtin.copy:
+    content: "{{ runner_created.json.token | default('') }}"
+    dest: /tmp/runner_token.txt
+    mode: "0600"
+  when: runner_created.json.token is defined
+
+- name: Show runner token (put it into Vault as vault_runner_token)
+  ansible.builtin.debug:
+    msg: "runner token: {{ runner_created.json.token | default('already exists / set manually') }}"
