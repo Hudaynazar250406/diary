@@ -27,7 +27,7 @@ test -f deploy/.env.deploy && echo OK
 ```bash
 make verify           # тесты (146), покрытие 93,5 %, flake8, /health
 make container-check  # сборка, 2 реплики, backup/restore, SIGTERM
-make release-checks   # 4 сценария отказа выпуска
+make release-checks   # 6 сценариев отказа выпуска (см. шаг 4)
 ```
 
 ## 2. CI: публикация образа (п. 5, 9, 11, 12)
@@ -43,10 +43,12 @@ git push gitlab refs/tags/release-2026-16
 
 ## 3. CD: деплой и проверка релиза (п. 2, 3, 4, 5, 6, 7, 8, 11)
 
-1. Нажать `deploy_preproduction` (вручную).
-2. В логе job проверить: `pull` без сборки → 4 healthy → миграции →
-   `Release smoke checks passed for release-2026-16`.
-3. `verify_preproduction` запускается сам и проверяет то же самое.
+1. Для тега `release-*` job `deploy_preproduction` запускается сам после
+   `publish`; из `main` — вручную.
+2. В логе job проверить: `pull` по digest без сборки → 4 healthy → миграции →
+   `Release smoke checks passed for release-2026-16` → `Release release-2026-16 accepted.`
+3. Проверка релиза выполняется внутри `deploy.sh` (`release_smoke.sh`):
+   job не завершится успешно, пока проверка не пройдёт.
 
 ```bash
 curl http://127.0.0.1:8081/health
@@ -55,18 +57,31 @@ curl http://127.0.0.1:8081/version   # {"status":"ok","version":"release-2026-16
 
 ## 4. Сценарии отказа (проверка на защите, п. 9, 13)
 
+На сервере, из каталога развёртывания:
+
 ```bash
-make release-checks
-# или по одному:
-IMAGE_TAG=1.2.3 bash scripts/deploy.sh                 # неверный формат тега
-IMAGE_TAG=release-9999 bash scripts/deploy.sh          # тега нет в registry
-IMAGE_REPOSITORY=localhost:5999/diary bash scripts/deploy.sh  # registry недоступен
-docker stop studenttrack-release-db-1                  # база упала -> POST /register 500
+# Отказы до запуска контейнеров (работающий релиз не затрагивается):
+DEPLOY_ENV_FILE=/etc/studenttrack/preprod.env bash scripts/release_checks.sh
+
+# Плюс отказы после запуска: кандидат разворачивается, отклоняется,
+# сервер сам возвращается к принятой версии (~5 минут):
+DEPLOY_ENV_FILE=/etc/studenttrack/preprod.env CANDIDATE_TAG=release-2026-15 \
+  bash scripts/release_checks.sh --live
 ```
 
-Главный сценарий: остановить БД → `/health` и `/register` ещё 200,
-но smoke падает на `POST /register returned HTTP 500` → релиз не принят,
-`.release-state` не меняется.
+| Сценарий | Ожидаемая ошибка |
+|---|---|
+| неверный формат тега | `IMAGE_TAG must be release-* or a commit SHA` |
+| тега нет в registry | `failed to resolve reference … not found` |
+| digest нет в registry | `failed to resolve reference … not found` |
+| нет переменной | `SECRET_KEY: Set SECRET_KEY`, `IMAGE_DIGEST: Set IMAGE_DIGEST` |
+| недоступный registry | `connection refused` |
+| неуспешный healthcheck (`--live`) | `NOT accepted: containers failed healthcheck` → автооткат |
+| основной сценарий не работает (`--live`) | `POST /register returned HTTP 500` → автооткат |
+
+Каждый сценарий проверяет текст ошибки и то, что `.release-state` не изменился.
+Для живых сценариев `/health` при этом отвечает 200: сломанный релиз отличает
+только проверка основного сценария (регистрация → вход → кабинет).
 
 ## 5. Откат (п. 10, 13)
 
