@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Развёртывание релиза БЕЗ ПРОСТОЯ (blue-green) в предэксплуатационном окружении.
+# Развёртывание релиза БЕЗ ПРОСТОЯ (blue-green).
 #
 # Требования ЛР6:
 #   - образ ТОЛЬКО притягивается из registry (по digest), на сервере не собирается;
@@ -7,9 +7,10 @@
 #   - проверка работающего релиза выполняется ДО признания выпуска успешным;
 #   - при провале проверки выполняется возврат к предыдущей успешной версии.
 #
-# Blue-green: работают два слота (web-blue/web-green). Деплой идёт в НЕАКТИВНЫЙ
-# слот, затем nginx мгновенно переключает на него трафик (reload, ~мс).
-# Старый слот остаётся жив — это цель мгновенного отката.
+# Blue-green: два слота (web-blue/web-green). Релиз идёт в НЕАКТИВНЫЙ слот,
+# затем nginx мгновенно переключает трафик. nginx — стабильная точка входа,
+# НЕ пересоздаётся (иначе теряется смысл zero-downtime). Старый слот остаётся
+# жив — это цель мгновенного отката; упавший слот останавливается.
 set -eu
 
 ENV_FILE="${DEPLOY_ENV_FILE:?Set DEPLOY_ENV_FILE}"
@@ -43,13 +44,21 @@ esac
 
 compose() { docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"; }
 
-# Активный слот (по умолчанию blue). Деплой идёт в противоположный.
-active="$(cat "$COLOR_FILE" 2>/dev/null || echo blue)"
-case "$active" in
-  blue) target=green ;;
-  green) target=blue ;;
-  *) active=blue; target=green ;;
-esac
+# upstream.conf — состояние (gitignored), создаём при первом запуске.
+[ -f "$UPSTREAM_FILE" ] || printf 'set $upstream "web-blue";\n' > "$UPSTREAM_FILE"
+
+# Активный слот и целевой (на первом релизе активного ещё нет → blue).
+if [ -f "$COLOR_FILE" ]; then
+  active="$(cat "$COLOR_FILE")"
+  case "$active" in
+    blue) target=green ;;
+    green) target=blue ;;
+    *) active=blue; target=green ;;
+  esac
+else
+  active=""
+  target=blue
+fi
 
 previous=""
 [ -f "$STATE_FILE" ] && previous="$(cat "$STATE_FILE")"
@@ -63,18 +72,17 @@ docker tag "${NGINX_IMAGE}@${NGINX_DIGEST}" "${NGINX_IMAGE}:${IMAGE_TAG}"
 export IMAGE_REPOSITORY IMAGE_TAG APP_VERSION IMAGE_DIGEST NGINX_IMAGE NGINX_DIGEST
 export NGINX_PORT="${NGINX_PORT:-8080}"
 
-# БД и nginx — стабильные (общие для слотов).
-compose up -d --no-build db nginx
+# db — обновляем; nginx — НЕ пересоздаём (точка входа должна работать всегда).
+compose up -d --no-build db
+compose up -d --no-recreate --no-build nginx
 
-# Миграции — one-shot ДО запуска приложения, чтобы новый код не стартовал на
-# несовместимой схеме (expand/contract). Контейнер приложения ещё не поднят.
+# Миграции — one-shot ДО старта приложения (expand/contract).
 compose run --rm --no-deps "web-${target}" python -m flask --app run db upgrade
 
-# Накатываем релиз в НЕАКТИВНЫЙ слот (приложение стартует уже на новой схеме).
+# Накатываем релиз в НЕАКТИВНЫЙ слот (уже на новой схеме).
 compose up -d --no-build "web-${target}"
 
-# Ждём, пока новый слот станет healthy.
-healthy=""
+# Ждём healthy именно нового слота.
 for attempt in $(seq 1 60); do
   healthy="$(compose ps --status running --format '{{.Health}}' "web-${target}" | grep -c '^healthy$' || true)"
   [ "$healthy" -ge 1 ] && break
@@ -82,21 +90,27 @@ for attempt in $(seq 1 60); do
   sleep 2
 done
 
-# Переключаем nginx на новый слот (мгновенно, reload без простоя).
+# Переключаем nginx на новый слот (с проверкой конфига — reload без простоя).
 printf 'set $upstream "web-%s";\n' "$target" > "$UPSTREAM_FILE"
+compose exec -T nginx nginx -t
 compose exec -T nginx nginx -s reload
 
 # Проверка релиза через nginx (уже на новом слоте).
 if ! BASE_URL="${BASE_URL:-http://127.0.0.1:${NGINX_PORT:-8080}}" \
     EXPECTED_VERSION="$APP_VERSION" bash scripts/release_smoke.sh; then
-  printf 'Release %s is NOT accepted: smoke check failed. Switching back to web-%s.\n' "$IMAGE_TAG" "$active" >&2
-  printf 'set $upstream "web-%s";\n' "$active" > "$UPSTREAM_FILE"
-  compose exec -T nginx nginx -s reload || true
+  printf 'Release %s is NOT accepted: smoke check failed.\n' "$IMAGE_TAG" >&2
+  # Гасим упавший слот и возвращаем трафик на предыдущий (если он был).
+  compose stop "web-${target}" >/dev/null 2>&1 || true
+  if [ -n "$active" ]; then
+    printf 'set $upstream "web-%s";\n' "$active" > "$UPSTREAM_FILE"
+    compose exec -T nginx nginx -t >/dev/null 2>&1 && compose exec -T nginx nginx -s reload >/dev/null 2>&1 || true
+  fi
   exit 1
 fi
 
 # Успех: старый слот остаётся жив (мгновенный откат), состояние обновляется.
 [ -n "$previous" ] && [ "$previous" != "$IMAGE_TAG" ] && printf '%s\n' "$previous" > "${STATE_FILE}.previous"
+printf '%s\n' "$IMAGE_TAG" > ".color-${target}-tag"
 printf '%s\n' "$target" > "$COLOR_FILE"
 printf '%s\n' "$IMAGE_TAG" > "${STATE_FILE}.tmp"
 mv "${STATE_FILE}.tmp" "$STATE_FILE"

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Возврат предыдущей успешной версии (blue-green).
+# Возврат предыдущей версии (blue-green) — мгновенное переключение слота.
 #
-# По умолчанию просто переключает nginx на противоположный слот, который
-# остался ЖИВ после деплоя — это мгновенный откат без перезапуска.
-# Явный тег (ROLLBACK_TAG) дополнительно перекатывает целевой слот на него.
+# По умолчанию переключает nginx на противоположный слот (он жив) и обновляет
+# состояние (.active-color/.release-state), чтобы следующий деплой взял
+# корректный «previous». Явный ROLLBACK_TAG дополнительно перекатывает слот.
 set -eu
 
 ENV_FILE="${DEPLOY_ENV_FILE:?Set DEPLOY_ENV_FILE}"
@@ -21,6 +21,8 @@ set +a
 
 compose() { docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"; }
 
+[ -f "$UPSTREAM_FILE" ] || printf 'set $upstream "web-blue";\n' > "$UPSTREAM_FILE"
+
 active="$(cat "$COLOR_FILE" 2>/dev/null || echo blue)"
 case "$active" in
   blue) target=green ;;
@@ -29,6 +31,9 @@ case "$active" in
 esac
 
 export IMAGE_REPOSITORY NGINX_IMAGE NGINX_PORT="${NGINX_PORT:-8080}"
+
+# Тег целевого слота (для проверки версии и записи в state).
+target_tag="$(cat ".color-${target}-tag" 2>/dev/null || true)"
 
 if [ -n "$ROLLBACK_TAG" ]; then
   case "$ROLLBACK_TAG" in
@@ -45,23 +50,26 @@ if [ -n "$ROLLBACK_TAG" ]; then
     [ "$attempt" -eq 60 ] && { compose ps; exit 1; }
     sleep 2
   done
+  target_tag="$ROLLBACK_TAG"
 fi
 
-# Мгновенное переключение на противоположный слот.
+# Мгновенное переключение на целевой (предыдущий) слот.
 printf 'set $upstream "web-%s";\n' "$target" > "$UPSTREAM_FILE"
+compose exec -T nginx nginx -t
 compose exec -T nginx nginx -s reload
 
 BASE_URL="${BASE_URL:-http://127.0.0.1:${NGINX_PORT:-8080}}" \
-EXPECTED_VERSION="${ROLLBACK_VERSION:-${ROLLBACK_TAG:-${APP_VERSION:-}}}" \
+EXPECTED_VERSION="${ROLLBACK_VERSION:-${target_tag:-$APP_VERSION}}" \
 bash scripts/release_smoke.sh
 
-previous_state=""
-[ -f "$STATE_FILE" ] && previous_state="$(cat "$STATE_FILE")"
-
+# Состояние: активный слот = target; .release-state = тег целевого слота.
 printf '%s\n' "$target" > "$COLOR_FILE"
-if [ -n "$ROLLBACK_TAG" ]; then
-  [ -n "$previous_state" ] && [ "$previous_state" != "$ROLLBACK_TAG" ] && printf '%s\n' "$previous_state" > "${STATE_FILE}.previous"
-  printf '%s\n' "$ROLLBACK_TAG" > "${STATE_FILE}.tmp"
+if [ -n "$target_tag" ]; then
+  current="$(cat "$STATE_FILE" 2>/dev/null || true)"
+  if [ -n "$current" ] && [ "$current" != "$target_tag" ]; then
+    printf '%s\n' "$current" > "${STATE_FILE}.previous"
+  fi
+  printf '%s\n' "$target_tag" > "${STATE_FILE}.tmp"
   mv "${STATE_FILE}.tmp" "$STATE_FILE"
 fi
 printf 'Switched traffic to web-%s (zero-downtime rollback).\n' "$target"

@@ -52,3 +52,8 @@ deploy/target/.ssh/
 .vault_pass
 ansible/.vault_pass
 
+
+# Blue-green состояние (генерируется deploy/rollback)
+deploy/upstream.conf
+.color-*-tag
+.active-color
