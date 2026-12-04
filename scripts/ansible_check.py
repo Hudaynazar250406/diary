@@ -40,7 +40,11 @@ def main():
             ANSIBLE / "inventory/preproduction/group_vars/app.yml",
             # Контур выкатки: единственная раскладка compose и скрипты выпуска.
             ROOT / "deploy/docker-compose.deploy.yml",
-            ROOT / "deploy/upstream.conf",
+            # Для upstream.conf проверяется шаблон, а не сам файл: рабочее
+            # состояние переключателя в .gitignore, deploy.sh создаёт его при
+            # первом запуске. В чистом клоне (CI) файла нет, и требование
+            # исходника делало бы пайплайн красным всегда.
+            ROOT / "deploy/upstream.conf.example",
             ROOT / "scripts/deploy.sh",
             ROOT / "scripts/rollback.sh",
         ]
@@ -48,6 +52,11 @@ def main():
     missing = [str(path.relative_to(ROOT)) for path in required if not path.is_file()]
     if missing:
         raise SystemExit(f"Missing Ansible files: {', '.join(missing)}")
+
+    # Шаблон должен задавать переменную $upstream — nginx подключает именно её.
+    example = (ROOT / "deploy/upstream.conf.example").read_text(encoding="utf-8")
+    if "set $upstream" not in example:
+        raise SystemExit("deploy/upstream.conf.example должен задавать set $upstream")
 
     # Раскладка compose должна быть ровно одна: иначе Ansible поднимает один
     # набор сервисов, а CD выкатывает в другой (проверено на blue-green).
