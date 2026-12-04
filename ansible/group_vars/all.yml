@@ -1,15 +1,30 @@
 ---
 # Общие переменные multi-VM архитектуры (без секретов).
+#
+# Разделение параметров (требование ЛР7 п.2):
+#   group_vars/all.yml                    — общие для всех узлов и окружений
+#   inventory/<env>/group_vars/app.yml    — окруженческие (dev / preproduction)
+#   inventory/<env>/hosts.yml             — узловые (ansible_host, ansible_user)
+#   group_vars/secrets.yml                — секреты (Ansible Vault)
+#
+# Важно: inventory/<env>/group_vars/* перекрывает переменные группы из
+# inventory-файла, поэтому окруженческие значения задаются ТОЛЬКО там,
+# иначе они молча перетирают инвентарь.
 
 # --- общие для всех хостов (роли common/users/docker) ---
 studenttrack_user: studenttrack
 studenttrack_root: /opt/studenttrack
-studenttrack_compose_file: docker-compose.deploy.yml
+# Единственный источник раскладки: этот же файл использует CD (scripts/deploy.sh).
+# Собственного шаблона compose у роли больше нет — иначе Ansible поднимал бы
+# одну раскладку, а CD выкатывал в другую.
+studenttrack_compose_file: deploy/docker-compose.deploy.yml
 # Пользователь, под которым CD (deploy_preproduction) заходит по SSH.
 deploy_user: test
 postgres_user: studenttrack
 postgres_db: studenttrack
 nginx_port: 8080
+# Порт публикации nginx; используется smoke_check и шаблонами env.
+studenttrack_nginx_port: 8080
 studenttrack_required_packages:
   - ca-certificates
   - curl
@@ -31,15 +46,21 @@ registry_user: "ci"
 # --- Runner ---
 runner_gitlab_url: "http://192.168.56.20:8929"
 runner_tag: "lab5-python"
-runner_concurrent: 1
+# 1 слот означал, что один долгий job (container-check) блокирует очередь
+# целиком. 2 — предел для VM с 1 vCPU/1 ГБ; для большего нужна память.
+runner_concurrent: 2
 # runner_token -> vault_runner_token (group_vars/secrets.yml, Vault)
 
 # --- Preprod (цель CD) ---
 studenttrack_image_repository: "192.168.56.22:5050/diary"
 studenttrack_nginx_image: "192.168.56.22:5050/diary-nginx"
+# Безопасные значения по умолчанию: чистая машина ничего не разворачивает.
+# Окруженческие значения — в inventory/<env>/group_vars/app.yml.
 studenttrack_environment: preproduction
-studenttrack_app_version: release-18
-studenttrack_image_tag: release-18
+studenttrack_app_version: dev
+studenttrack_image_tag: dev
 studenttrack_deploy: false
 studenttrack_run_smoke: false
+# Firewall по умолчанию выключен: включается осознанно в окруженческих
+# переменных, после проверки, что SSH-доступ идёт по разрешённому порту.
 studenttrack_manage_firewall: false

@@ -7,15 +7,6 @@
     group: "{{ studenttrack_user }}"
     mode: "0750"
 
-- name: Install deployment compose file
-  ansible.builtin.template:
-    src: docker-compose.deploy.yml.j2
-    dest: "{{ studenttrack_root }}/{{ studenttrack_compose_file }}"
-    owner: "{{ studenttrack_user }}"
-    group: "{{ studenttrack_user }}"
-    mode: "0640"
-  notify: Restart StudentTrack
-
 - name: Install environment template without secrets
   ansible.builtin.template:
     src: env.deploy.example.j2
@@ -45,6 +36,14 @@
     group: "{{ deploy_user }}"
     mode: "0755"
 
+# Остаток прежней однослотовой раскладки: файл лежал в корне и конфликтовал
+# с blue-green compose (тот же project name, другой набор сервисов).
+- name: Remove legacy single-slot compose from the deployment root
+  ansible.builtin.file:
+    path: "{{ studenttrack_root }}/docker-compose.deploy.yml"
+    state: absent
+  when: studenttrack_compose_file != 'docker-compose.deploy.yml'
+
 - name: Install deploy compose (ЛР6 release-tool)
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../deploy/"
@@ -52,6 +51,8 @@
     owner: "{{ deploy_user }}"
     group: "{{ deploy_user }}"
     mode: "0644"
+  # Изменение раскладки должно доехать до запущенных сервисов.
+  notify: Restart StudentTrack
 
 - name: Create deploy env file (ЛР6 CD target)
   ansible.builtin.template:

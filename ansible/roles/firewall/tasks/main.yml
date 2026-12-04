@@ -1,4 +1,25 @@
 ---
+# Firewall (требование ЛР7 п.4): закрываем входящий трафик, кроме SSH
+# и порта приложения. Роль включается флагом studenttrack_manage_firewall —
+# осознанно, после проверки, что SSH-доступ идёт по разрешённому порту.
+- name: Install ufw
+  ansible.builtin.package:
+    name: ufw
+    state: present
+  when: studenttrack_manage_firewall | bool
+
+- name: Deny inbound traffic by default
+  community.general.ufw:
+    direction: incoming
+    policy: deny
+  when: studenttrack_manage_firewall | bool
+
+- name: Allow outbound traffic
+  community.general.ufw:
+    direction: outgoing
+    policy: allow
+  when: studenttrack_manage_firewall | bool
+
 - name: Allow only SSH and application ingress
   community.general.ufw:
     rule: allow
@@ -7,4 +28,11 @@
   loop:
     - "22"
     - "{{ studenttrack_nginx_port }}"
+  when: studenttrack_manage_firewall | bool
+
+# Включается последним: к этому моменту SSH уже разрешён, иначе можно
+# потерять доступ к машине.
+- name: Enable firewall
+  community.general.ufw:
+    state: enabled
   when: studenttrack_manage_firewall | bool

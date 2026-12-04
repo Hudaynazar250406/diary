@@ -31,13 +31,31 @@ def main():
     required.extend(
         [
             ANSIBLE / "roles/studenttrack/handlers/main.yml",
-            ANSIBLE / "roles/studenttrack/templates/docker-compose.deploy.yml.j2",
             ANSIBLE / "roles/studenttrack/templates/env.deploy.example.j2",
+            ANSIBLE / "roles/studenttrack/templates/env.deploy.j2",
+            ANSIBLE / "roles/studenttrack/templates/preprod.env.j2",
+            # Окруженческие переменные: у каждого окружения собственный файл,
+            # иначе один общий app.yml перетирает inventory второго окружения.
+            ANSIBLE / "inventory/dev/group_vars/app.yml",
+            ANSIBLE / "inventory/preproduction/group_vars/app.yml",
+            # Контур выкатки: единственная раскладка compose и скрипты выпуска.
+            ROOT / "deploy/docker-compose.deploy.yml",
+            ROOT / "deploy/upstream.conf",
+            ROOT / "scripts/deploy.sh",
+            ROOT / "scripts/rollback.sh",
         ]
     )
     missing = [str(path.relative_to(ROOT)) for path in required if not path.is_file()]
     if missing:
         raise SystemExit(f"Missing Ansible files: {', '.join(missing)}")
+
+    # Раскладка compose должна быть ровно одна: иначе Ansible поднимает один
+    # набор сервисов, а CD выкатывает в другой (проверено на blue-green).
+    all_vars = (ANSIBLE / "group_vars/all.yml").read_text(encoding="utf-8")
+    if "studenttrack_compose_file: deploy/docker-compose.deploy.yml" not in all_vars:
+        raise SystemExit(
+            "studenttrack_compose_file должен указывать на deploy/docker-compose.deploy.yml"
+        )
 
     site = (ANSIBLE / "site.yml").read_text(encoding="utf-8")
     for role in ROLE_NAMES:

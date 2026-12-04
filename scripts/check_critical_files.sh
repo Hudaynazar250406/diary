@@ -25,12 +25,27 @@ critical_files=(
   CODEOWNERS
   Dockerfile
   Makefile
+  # Инфраструктурный код (ЛР7): роли, шаблоны и секреты Ansible.
+  ansible/ansible.cfg
+  ansible/site.yml
+  ansible/group_vars/all.yml
+  ansible/group_vars/secrets.yml
+  ansible/inventory/dev/group_vars/app.yml
+  ansible/inventory/preproduction/group_vars/app.yml
+  ansible/roles/studenttrack/tasks/main.yml
+  ansible/roles/studenttrack/templates/preprod.env.j2
+  ansible/roles/studenttrack/templates/env.deploy.j2
   ci/Dockerfile
+  # Контур выкатки (ЛР6): раскладка compose и скрипты выпуска.
+  deploy/docker-compose.deploy.yml
+  deploy/upstream.conf
   docker-compose.yml
   pyproject.toml
   scripts/check_critical_files.sh
   scripts/container_check.py
+  scripts/deploy.sh
   scripts/migrate_check.py
+  scripts/rollback.sh
   setup.cfg
   tests/conftest.py
 )
