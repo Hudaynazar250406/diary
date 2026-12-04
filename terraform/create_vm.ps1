@@ -37,6 +37,17 @@ function Ensure-SourceRunning {
     }
 }
 
+# --- 0. Если целевая VM уже настроена и доступна — ничего не делаем ---
+# Идемпотентность повторного terraform apply: не трогаем работающие VM
+# (modifyvm на running-VM падает, а ждать SSH на отсутствующий NAT-порт — таймаут).
+if ((VmExists $TargetVm) -and (VmState $TargetVm) -eq "running") {
+    & ssh @sshBase "test@$StaticIp" "true" 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        Log "VM $TargetVm уже настроена и доступна по $StaticIp — пропуск"
+        exit 0
+    }
+}
+
 # --- 1. Золотая база (один раз) ---
 if (-not (VmExists $GoldenVm)) {
     Log "Создаю золотую базу $GoldenVm из $SourceVm"
