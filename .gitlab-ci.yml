@@ -221,6 +221,9 @@ deps-check:
 infra-check:
   stage: lint
   image: python:3.13-slim
+  # Docker этому job'у не нужен: сервис DinD из default только съедал слот
+  # раннера и подвешивал job на «Waiting for services».
+  services: []
   needs: []
   before_script:
     # ansible-core 2.18+ — первая ветка, поддерживающая Python 3.13 как контроллер.
@@ -246,6 +249,8 @@ terraform-check:
   image:
     name: hashicorp/terraform:1.9.8@sha256:18f9986038bbaf02cf49db9c09261c778161c51dcc7fb7e355ae8938459428cd
     entrypoint: [""]
+  # Terraform validate не требует Docker — сервис DinD здесь только мешает.
+  services: []
   needs: []
   script:
     - cd terraform
