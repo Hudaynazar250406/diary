@@ -70,10 +70,10 @@ Docker 29.1.3 + compose 2.40.3, пользователь `test` с `sudo` без
 |---|---|---|
 | `/opt/studenttrack/scripts` | из репозитория, `test:test` | да |
 | `/opt/studenttrack/deploy/docker-compose.deploy.yml` | blue-green раскладка | да |
-| `/opt/studenttrack/deploy/upstream.conf` | **обязателен** (монтируется в nginx) | **отсутствует** |
-| `/opt/studenttrack/.active-color` | создаётся первым деплоем | **отсутствует** |
+| `/opt/studenttrack/deploy/upstream.conf` | **обязателен** (монтируется в nginx) | есть, `set $upstream "web-blue"` |
+| `/opt/studenttrack/.active-color` | создаётся первым деплоем | есть (`blue`) |
 | `/etc/studenttrack/preprod.env` | `0600 test:test`, без секретов в git | да |
-| `/opt/studenttrack/docker-compose.deploy.yml` | **не должен существовать** (легаси) | **существует** |
+| `/opt/studenttrack/docker-compose.deploy.yml` | **не должен существовать** (легаси) | удалён |
 | ufw | `allow 22`, `allow 8080` | active |
 
 ## 3. Команды проверки (для защиты)
@@ -104,34 +104,36 @@ sudo docker ps --format '{{.Names}}\t{{.Image}}\t{{.Status}}'
 
 ## 4. Расхождения (по приоритету)
 
-**P0-1. Registry разъехался на два адреса.**
-Образы приложения лежат в `192.168.56.1:5050` (проброс порта с хоста), CI публикует
-в `192.168.56.22:5050`, а storage на `.22` **пуст**. На `preprod` в `daemon.json`
-разрешён `.22`, но контейнеры запущены из `.1`. Следующий `publish` уйдёт в пустой
-registry, и `deploy` не сможет притянуть образ.
-*Исправление:* выбрать один адрес (по документации — `.22`), зеркалировать туда
-`diary`, `diary-nginx`, `library/postgres`, прописать `.22:5050` в
-`insecure-registries` на всех VM и в `deploy/.env.deploy`.
+**P0-1. Registry — устранено.**
+Причин было две: storage на `.22` пуст, а сертификат registry выписан без SAN
+(`CN=192.168.56.22`), поэтому Docker отказывался ему доверять и все продолжали
+ходить в старый `.1:5050` через `insecure-registries`.
+*Сделано:* сертификат перевыпущен с `subjectAltName=IP:192.168.56.22`, CA разложен
+в `/etc/docker/certs.d/192.168.56.22:5050/ca.crt` на runner и preprod,
+`insecure-registries` убран, образы `diary` / `diary-nginx` залиты в `.22`.
+`docker login`, `pull` по digest и `push` работают.
 
-**P0-2. Blue-green ни разу не выкатывался.**
-На `preprod` работают `studenttrack-release-web-1`, `-web-2`, `-nginx-1`, `-db-1` —
-это старая однослотовая раскладка. Файла `deploy/upstream.conf` нет, `.active-color`
-нет, в корне остался легаси `docker-compose.deploy.yml` (тот самый шаблон роли,
-который удалён из репозитория).
-*Исправление:* роль уже удаляет легаси-файл; после прогона выполнить первый
-`scripts/deploy.sh <tag>` — он создаст `upstream.conf` и `.active-color`.
+**P0-2. Blue-green — устранено, проверено на стенде.**
+Легаси-раскладка снята, `deploy/upstream.conf` и `.active-color` созданы.
+Проверка 04.12: деплой `release-20` в слот green → smoke passed → переключение;
+откат на blue (`release-19`) → smoke passed. Проба доступности во время
+переключений: 271/272 и 80/81 ответов 200, единственный сбой — около 200 мс
+в момент `nginx -s reload`.
+Отдельно исправлено: `upstream.conf` монтировался в `conf.d`, а базовый nginx
+подключает `conf.d` на уровне `http`, где директива `set` запрещена — nginx
+уходил в crash-loop. Теперь файл лежит в `/etc/nginx/upstream.conf` и
+включается из `location`.
 
-**P0-3. Runner не имеет стабильного доступа к Docker Hub.**
-`secret-detection` упал на `lookup registry-1.docker.io on 192.168.1.1:53: i/o timeout`,
-`unit-tests` — на pull `docker:29.10.1-dind`. При `pull_policy = always` это
-повторяется каждый job.
-*Исправление:* `pull_policy = "if-not-present"`, DNS 8.8.8.8/1.1.1.1, предзагрузить
-образы на runner (или зеркалировать в локальный registry).
+**P0-3. Docker Hub — частично.**
+`pull_policy` переключён на `if-not-present`, DNS `8.8.8.8`/`1.1.1.1` в netplan.
+Осталось предзагрузить на runner `docker:29.10.1-dind`, `gitleaks`, `trivy`:
+без этого job'ы, которым нужен свежий образ, по-прежнему зависят от внешней сети.
 
-**P1-4. `concurrent = 1` блокирует очередь.**
-Pipeline #9 (`feature/lab7-multi-vm`) целиком в `pending`, потому что единственный
-слот занят `container-check` из pipeline #5, который висит с 19:10.
-*Исправление:* `concurrent = 2…4` и явный `timeout:` у `container-check`.
+**P1-4. `concurrent = 1` — устранено.**
+Единственный слот занимал зависший `container-check`, pipeline #9 стоял целиком.
+*Сделано:* `concurrent = 2` и `pull_policy = "if-not-present"` в
+`/etc/gitlab-runner/config.toml`; роль `runner` теперь задаёт оба параметра сама.
+Ограничение остаётся по памяти: 956 МБ мало для DinD + сборки образа.
 
 **P1-5. GitLab перезапускался во время прогона.**
 `coverage` упал не по коду: `dial tcp 192.168.56.20:8929: connect: connection refused`
@@ -146,7 +148,7 @@ Pipeline #9 (`feature/lab7-multi-vm`) целиком в `pending`, потому 
 | `gitlab_external_url` | `http://192.168.56.20:8929` | `group_vars/all.yml` |
 | `registry_hostname` / `registry_port` | `192.168.56.22` / `5050` | `group_vars/all.yml` |
 | `runner_tag` | `lab5-python` | `group_vars/all.yml` |
-| `runner_concurrent` | `1` (поднять до 2) | `group_vars/all.yml` |
+| `runner_concurrent` | `2` (1 блокировал очередь) | `group_vars/all.yml` |
 | `studenttrack_image_repository` | `192.168.56.22:5050/diary` | `group_vars/all.yml` |
 | `studenttrack_image_tag` | `release-18` (CI перекрывает через `--extra-vars`) | `inventory/preproduction/group_vars/app.yml` |
 | `studenttrack_manage_firewall` | `false` (включать после проверки SSH) | `group_vars/all.yml` |
