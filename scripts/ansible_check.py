@@ -62,9 +62,7 @@ def main():
     # набор сервисов, а CD выкатывает в другой (проверено на blue-green).
     all_vars = (ANSIBLE / "group_vars/all.yml").read_text(encoding="utf-8")
     if "studenttrack_compose_file: deploy/docker-compose.deploy.yml" not in all_vars:
-        raise SystemExit(
-            "studenttrack_compose_file должен указывать на deploy/docker-compose.deploy.yml"
-        )
+        raise SystemExit("studenttrack_compose_file должен указывать на deploy/docker-compose.deploy.yml")
 
     site = (ANSIBLE / "site.yml").read_text(encoding="utf-8")
     for role in ROLE_NAMES:
@@ -84,7 +82,67 @@ def main():
         if forbidden_port in tracked_text:
             raise SystemExit(f"Forbidden exposed port in Ansible files: {forbidden_port}")
 
+    _check_inventories()
+    _check_playbooks_parse()
+
     print("Ansible role contract passed.")
+
+
+# Инвентари: каждый play обращается к группе hosts, которая должна где-то
+# существовать, иначе playbook молча пропускает всё («skipping: no hosts matched»).
+# dev — одноплеевая локальная среда (только app), preproduction — multi-VM.
+INVENTORY_GROUPS = {
+    "dev": {"app"},
+    "preproduction": {"gitlab", "registry", "runner", "app"},
+}
+
+
+def _files(pattern: str) -> list[Path]:
+    return sorted(ANSIBLE.glob(pattern))
+
+
+def _check_inventories() -> None:
+    for env, expected in INVENTORY_GROUPS.items():
+        hosts = ANSIBLE / "inventory" / env / "hosts.yml"
+        text = hosts.read_text(encoding="utf-8")
+        missing = [g for g in sorted(expected) if f"{g}:" not in text]
+        if missing:
+            raise SystemExit(f"{hosts.relative_to(ROOT)}: нет групп {', '.join(missing)}")
+
+
+def _check_playbooks_parse() -> None:
+    """Разбирает плейбуки и роли как YAML, не раскрывая Vault.
+
+    `ansible-playbook --syntax-check` для этого не годится: он загружает
+    vars_files и требует расшифровать group_vars/secrets.yml, то есть
+    vault-пароль в CI. Здесь проверяется структура (play -> hosts -> roles,
+    наличие файла роли), чего достаточно для защиты от опечаток и битого YAML.
+    """
+    try:
+        import yaml
+    except ImportError:  # pragma: no cover - PyYAML ставится вместе с ansible-core
+        print("PyYAML недоступен, проверка структуры плейбуков пропущена")
+        return
+
+    playbook_files = [ANSIBLE / "site.yml", ANSIBLE / "bootstrap.yml", *_files("playbooks/*.yml")]
+    for path in playbook_files:
+        if not path.is_file():
+            continue
+        try:
+            plays = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except yaml.YAMLError as exc:
+            raise SystemExit(f"{path.relative_to(ROOT)}: невалидный YAML: {exc}") from exc
+        if not isinstance(plays, list):
+            raise SystemExit(f"{path.relative_to(ROOT)}: плейбук должен быть списком play")
+        for play in plays:
+            if not isinstance(play, dict) or "hosts" not in play:
+                raise SystemExit(f"{path.relative_to(ROOT)}: play без обязательного 'hosts'")
+            for entry in play.get("roles") or []:
+                role = entry.get("role") if isinstance(entry, dict) else entry
+                if not role:
+                    raise SystemExit(f"{path.relative_to(ROOT)}: запись роли без имени")
+                if not (ANSIBLE / "roles" / role / "tasks/main.yml").is_file():
+                    raise SystemExit(f"{path.relative_to(ROOT)}: play ссылается на отсутствующую роль '{role}'")
 
 
 if __name__ == "__main__":

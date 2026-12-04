@@ -231,13 +231,13 @@ infra-check:
     - ansible-galaxy collection install -r ansible/collections/requirements.yml
   script:
     - 'echo "→ контракт ролей, отсутствие секретов и лишних портов"'
+    # Проверка включает разбор site.yml/bootstrap.yml/playbooks и инвентарей
+    # как YAML: play -> hosts -> роли должны существовать.
+    # `ansible-playbook --syntax-check` здесь не подходит: он загружает
+    # vars_files и требует расшифровать group_vars/secrets.yml, то есть
+    # vault-пароль в CI (ERROR! Attempting to decrypt but no vault secrets
+    # found). Секреты в переменные CI не выносятся.
     - python scripts/ansible_check.py
-    # --syntax-check не выполняет plays, поэтому не требует vault-пароля
-    # и не трогает целевую машину.
-    - 'echo "→ синтаксис плейбука: dev"'
-    - ansible-playbook -i ansible/inventory/dev ansible/site.yml --syntax-check
-    - 'echo "→ синтаксис плейбука: preproduction"'
-    - ansible-playbook -i ansible/inventory/preproduction ansible/site.yml --syntax-check
 
 # Проверка Terraform-конфигурации (ЛР7): создание VM декларативно.
 # Официальный образ hashicorp/terraform (пин по digest) уже содержит бинарь —
