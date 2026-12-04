@@ -598,6 +598,10 @@ critical-files-approval:
         - deploy/**/*
         - deploy/*
         - scripts/deploy.sh
+        # Обратный прокси: конфиг встроен в образ, ошибка в нём ломает
+        # весь сервис (nginx не стартует), поэтому правки требуют ревью.
+        - nginx/**
+        - nginx/*
         - scripts/rollback.sh
         - ci/Dockerfile
         - scripts/check_critical_files.sh
