@@ -38,7 +38,10 @@ critical_files=(
   ci/Dockerfile
   # Контур выкатки (ЛР6): раскладка compose и скрипты выпуска.
   deploy/docker-compose.deploy.yml
-  deploy/upstream.conf
+  # upstream.conf — рантайм-состояние переключателя blue-green, в .gitignore
+  # и создаётся deploy.sh при первом запуске. В чистом клоне (CI) его нет:
+  # проверяем шаблон, который является частью репозитория.
+  deploy/upstream.conf.example
   docker-compose.yml
   pyproject.toml
   scripts/check_critical_files.sh
