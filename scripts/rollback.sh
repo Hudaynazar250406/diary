@@ -35,6 +35,14 @@ export IMAGE_REPOSITORY NGINX_IMAGE NGINX_PORT="${NGINX_PORT:-8080}"
 # Тег целевого слота (для проверки версии и записи в state).
 target_tag="$(cat ".color-${target}-tag" 2>/dev/null || true)"
 
+# compose интерполирует ВЕСЬ файл, поэтому IMAGE_TAG и APP_VERSION обязаны быть
+# заданы даже для `compose exec`: иначе ${IMAGE_TAG:?} в описании сервисов
+# роняет команду ещё до того, как она выполнится. Раньше это ломало откат
+# без ROLLBACK_TAG — upstream.conf уже переписан, а nginx не перезагружен.
+export IMAGE_TAG="${ROLLBACK_TAG:-${target_tag:-${IMAGE_TAG:-}}}"
+: "${IMAGE_TAG:?Set IMAGE_TAG, ROLLBACK_TAG or .color-${target}-tag}"
+export APP_VERSION="${ROLLBACK_VERSION:-$IMAGE_TAG}"
+
 if [ -n "$ROLLBACK_TAG" ]; then
   case "$ROLLBACK_TAG" in
     release-[0-9]*|[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ;;
