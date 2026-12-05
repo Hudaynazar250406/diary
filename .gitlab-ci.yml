@@ -89,10 +89,16 @@ default:
   extends: .dind
   needs:
     - job: prepare-ci-image
-      artifacts: true
+      artifacts: false
   before_script:
     - !reference [.dind, before_script]
-    - docker load --input ci-python.tar.gz
+    # Образ берётся из локального registry, а не из tar-артефакта.
+    # docker load --input ci-python.tar.gz распаковывал ~300 МБ gzip на
+    # эмулируемом CPU и занимал до 12 минут на каждый job (sast 857с).
+    # Pull по локальной сети с послойным кэшем DinD заметно дешевле.
+    - printf '%s' "$CUSTOM_REGISTRY_PASSWORD" | docker login "$CUSTOM_REGISTRY" --username "$CUSTOM_REGISTRY_USER" --password-stdin
+    - docker pull "${CUSTOM_REGISTRY}/ci-python:${CI_COMMIT_SHA}"
+    - docker tag "${CUSTOM_REGISTRY}/ci-python:${CI_COMMIT_SHA}" "${CI_IMAGE}"
     # Запускает команду в контейнере проверки, выносит её отчёты из DinD
     # и возвращает код возврата самой проверки.
     - |
@@ -175,17 +181,24 @@ prepare-ci-image:
     - rm -f ci-context/.dockerignore
     - docker build --file ci/Dockerfile --tag "${CI_IMAGE}" ci-context
     - docker run --rm "${CI_IMAGE}" python -m pytest --version
-    - docker save "${CI_IMAGE}" | gzip > ci-python.tar.gz
+    # Публикуем образ в локальный registry. Job'ы проверок тянут его оттуда
+    # по локальной сети: tar-артефакт с gzip и docker load на эмулируемом CPU
+    # был главным тормозом пайплайна (до 12 минут на job).
+    - printf '%s' "$CUSTOM_REGISTRY_PASSWORD" | docker login "$CUSTOM_REGISTRY" --username "$CUSTOM_REGISTRY_USER" --password-stdin
+    - ci_published="${CUSTOM_REGISTRY}/ci-python:${CI_COMMIT_SHA}"
+    - docker tag "${CI_IMAGE}" "$ci_published"
+    - docker push "$ci_published"
   artifacts:
     expire_in: 1 day
-    paths: [ci-python.tar.gz]
+    when: always
+    paths: [reports/out]
 
 # --- lint ----------------------------------------------------------------
 
 lint:
   extends: .python-job
   stage: lint
-  needs: [{job: prepare-ci-image, artifacts: true}]
+  needs: [{job: prepare-ci-image, artifacts: false}]
   script:
     - run_check lint "${CI_IMAGE}" make quality
   artifacts:
@@ -196,7 +209,7 @@ lint:
 format-check:
   extends: .python-job
   stage: lint
-  needs: [{job: prepare-ci-image, artifacts: true}]
+  needs: [{job: prepare-ci-image, artifacts: false}]
   script:
     - run_check format "${CI_IMAGE}" make format-check
   artifacts:
@@ -207,7 +220,7 @@ format-check:
 deps-check:
   extends: .python-job
   stage: lint
-  needs: [{job: prepare-ci-image, artifacts: true}]
+  needs: [{job: prepare-ci-image, artifacts: false}]
   script:
     - run_check deps "${CI_IMAGE}" make deps-check
   artifacts:
@@ -263,7 +276,7 @@ terraform-check:
 sast:
   extends: .python-job
   stage: security
-  needs: [{job: prepare-ci-image, artifacts: true}]
+  needs: [{job: prepare-ci-image, artifacts: false}]
   script:
     - run_check sast "${CI_IMAGE}" make sast
   artifacts:
@@ -274,7 +287,7 @@ sast:
 dependency-scan:
   extends: .python-job
   stage: security
-  needs: [{job: prepare-ci-image, artifacts: true}]
+  needs: [{job: prepare-ci-image, artifacts: false}]
   script:
     - run_check audit "${CI_IMAGE}" make audit
   artifacts:
@@ -349,7 +362,7 @@ config-guard:
 unit-tests:
   extends: .with-postgres
   stage: test
-  needs: [{job: prepare-ci-image, artifacts: true}]
+  needs: [{job: prepare-ci-image, artifacts: false}]
   script:
     - >-
       run_check_db unit-tests "${CI_IMAGE}" make test
@@ -364,7 +377,7 @@ unit-tests:
 coverage:
   extends: .with-postgres
   stage: test
-  needs: [{job: prepare-ci-image, artifacts: true}]
+  needs: [{job: prepare-ci-image, artifacts: false}]
   script:
     - run_check_db coverage "${CI_IMAGE}" make coverage
   coverage: '/Total coverage: \d+\.\d+%/'
@@ -382,7 +395,7 @@ coverage:
 migrations:
   extends: .with-postgres
   stage: migrations
-  needs: [{job: prepare-ci-image, artifacts: true}]
+  needs: [{job: prepare-ci-image, artifacts: false}]
   script:
     # Проверяются оба сценария: чистая БД и БД с данными.
     - run_check_db migrations "${CI_IMAGE}" make migrate-check
