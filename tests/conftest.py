@@ -33,6 +33,16 @@ class TestConfig(Config):
     SECRET_KEY = secrets.token_hex(32)
     SQLALCHEMY_DATABASE_URI = TEST_DATABASE_URL
 
+    # Тестовая БД живёт в CI-сервисе, а не рядом с приложением. На медленных
+    # раннерах (эмуляция CPU, общая нагрузка) пять секунд из базового конфига
+    # не хватает: psycopg отдаёт ConnectionTimeout, и тест падает не из-за
+    # логики, а из-за ожидания сокета. Даём запас и переподключение.
+    SQLALCHEMY_ENGINE_OPTIONS = {
+        "pool_pre_ping": True,
+        "pool_recycle": 1800,
+        "connect_args": {"connect_timeout": 60},
+    }
+
 
 def _truncate_all_tables():
     """Очистить данные между тестами, сохранив схему, созданную миграциями."""
