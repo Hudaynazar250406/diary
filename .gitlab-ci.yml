@@ -513,9 +513,18 @@ container-check:
     paths: [reports/out/container-check.log, reports/out/compose.log]
 
 image-scan:
-  extends: .dind
   stage: image-scan
   needs: [{job: build-images, artifacts: true}]
+  # Trivy запускается как образ самого job'а, без DinD.
+  # Причина: в DinD образ Trivy скачивался заново на каждом job'е (~11 минут
+  # из 12), хотя на раннере он уже есть и pull_policy=if-not-present.
+  # База уязвимостей лежит в /trivy-cache — постоянный volume раннера
+  # (runners.docker.volumes), поэтому не перекачивается.
+  image:
+    name: "aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c"
+    entrypoint: [""]
+  variables:
+    TRIVY_CACHE_DIR: "/trivy-cache"
   script:
     - |
       # --exit-code 1 обязателен: без него trivy завершается с кодом 0 даже при
@@ -524,32 +533,20 @@ image-scan:
       # исправление; неустранимые пакеты базового образа попадают в отчёт,
       # но не блокируют выпуск (политика зафиксирована в документации).
       # Сканируются оба образа кандидата; провал любого делает job неуспешным.
+      mkdir -p reports/out
       status=0
       for pair in web:image-web.tar.gz nginx:image-nginx.tar.gz; do
         name="${pair%%:*}"
         archive="${pair##*:}"
-        docker volume rm "trivy-ws-${name}" >/dev/null 2>&1 || true
-        docker volume create "trivy-ws-${name}" >/dev/null
-        docker rm -f "trivy-${name}" >/dev/null 2>&1 || true
-        docker create --name "trivy-${name}" -v "trivy-ws-${name}:/workspace" "${TRIVY_IMAGE}" >/dev/null
-        docker cp "${archive}" "trivy-${name}:/workspace/${archive}"
-        docker cp .trivyignore "trivy-${name}:/workspace/.trivyignore"
-        mkdir -p reports/out
-
         set +e
-        docker run --rm -v "trivy-ws-${name}:/workspace" "${TRIVY_IMAGE}" \
-          image --input "/workspace/${archive}" --scanners vuln,secret \
+        trivy image --input "${archive}" --scanners vuln,secret \
           --severity HIGH,CRITICAL --ignore-unfixed \
-          --ignorefile /workspace/.trivyignore --exit-code 1 \
-          --format sarif --output "/workspace/trivy-${name}.sarif" \
+          --ignorefile .trivyignore --exit-code 1 \
+          --format sarif --output "reports/out/trivy-${name}.sarif" \
           > "reports/out/trivy-${name}.log" 2>&1
         rc=$?
         set -e
-
         cat "reports/out/trivy-${name}.log"
-        docker cp "trivy-${name}:/workspace/trivy-${name}.sarif" "reports/out/trivy-${name}.sarif" 2>/dev/null || true
-        docker rm -f "trivy-${name}" >/dev/null 2>&1 || true
-        docker volume rm "trivy-ws-${name}" >/dev/null 2>&1 || true
         [ "$rc" -eq 0 ] || status=1
       done
       test "$status" -eq 0
