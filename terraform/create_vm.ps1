@@ -12,6 +12,7 @@ param(
     [Parameter(Mandatory = $true)][string]$StaticIp,
     [Parameter(Mandatory = $true)][int]$NatPort,
     [int]$MemoryMb = 1024,
+    [int]$CpuCount = 1,
     [string]$SshKey = "$env:USERPROFILE\.ssh\studenttrack-preprod\ci_deploy_ed25519"
 )
 
@@ -87,8 +88,8 @@ else {
     Log "Целевая VM $TargetVm уже существует — клонирование пропущено"
 }
 
-# --- 3. Память ---
-& $vb modifyvm $TargetVm --memory $MemoryMb 2>&1 | Out-Null
+# --- 3. Память и vCPU ---
+& $vb modifyvm $TargetVm --memory $MemoryMb --cpus $CpuCount 2>&1 | Out-Null
 
 # --- 4. Сеть для bootstrap: host-only отключён, NAT-проброс ---
 $natpfSpec = "ssh,tcp,127.0.0.1,$NatPort,,22"

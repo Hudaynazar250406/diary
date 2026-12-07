@@ -16,6 +16,17 @@ services:
         gitlab_rails['gitlab_shell_ssh_port'] = {{ gitlab_ssh_port }}
         registry_external_url 'http://{{ gitlab_host }}:{{ gitlab_registry_port }}'
         registry['enable'] = true
+        # Ресурсный профиль GitLab под стенд ЛР7.
+        # По умолчанию omnibus запускает puma в несколько процессов с большим
+        # RSS, sidekiq с 25 потоками и полный мониторинг (prometheus,
+        # alertmanager, экспортеры). На VM с 2 vCPU это съедало ~4 ГБ и
+        # приводило к 502/timeout на API во время CI-прогонов. Ограничиваем
+        # puma/sidekiq и отключаем мониторинг — API остаётся отзывчивым.
+        puma['worker_processes'] = 2
+        puma['min_threads'] = 2
+        puma['max_threads'] = 4
+        sidekiq['concurrency'] = 4
+        prometheus_monitoring['enable'] = false
     volumes:
       - /srv/gitlab/config:/etc/gitlab
       - /srv/gitlab/logs:/var/log/gitlab

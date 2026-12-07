@@ -16,13 +16,18 @@ terraform {
 
 locals {
   # ip       — host-only адрес;
-  # ram      — память VM (МБ); по регламенту GitLab 6 ГБ, runner 4 ГБ;
+  # ram/cpus — ресурсы VM (МБ / vCPU). Значения отражают фактическую раскладку:
+  #            GitLab 8 ГБ + 4 vCPU (тяжёлый omnibus, иначе API уходил в 502),
+  #            runner 6 ГБ + 4 vCPU (DinD + сборка образа);
   # nat_port — порт NAT для первоначального подключения.
   vms = {
-    gitlab   = { ip = "192.168.56.20", ram = 6144, nat_port = 2230 }
-    registry = { ip = "192.168.56.22", ram = 1024, nat_port = 2231 }
-    runner   = { ip = "192.168.56.21", ram = 4096, nat_port = 2232 }
-    preprod  = { ip = "192.168.56.23", ram = 1024, nat_port = 2233 }
+    # GitLab: 8 ГБ — при 6 ГБ omnibus (puma + sidekiq + postgres + gitaly)
+    # уходил в 502/timeout под нагрузкой CI. Конфиг puma/sidekiq и отключение
+    # мониторинга заданы в ansible/roles/gitlab/templates/docker-compose.gitlab.yml.j2.
+    gitlab   = { ip = "192.168.56.20", ram = 8192, cpus = 4, nat_port = 2230 }
+    registry = { ip = "192.168.56.22", ram = 1024, cpus = 1, nat_port = 2231 }
+    runner   = { ip = "192.168.56.21", ram = 6144, cpus = 4, nat_port = 2232 }
+    preprod  = { ip = "192.168.56.23", ram = 1024, cpus = 1, nat_port = 2233 }
   }
 }
 
@@ -35,7 +40,7 @@ resource "terraform_data" "vm" {
   }
 
   provisioner "local-exec" {
-    command = "pwsh -NoProfile -ExecutionPolicy Bypass -File \"create_vm.ps1\" -TargetVm 'lab7-${each.key}' -StaticIp '${each.value.ip}' -NatPort ${each.value.nat_port} -MemoryMb ${each.value.ram} -SshKey '${var.ssh_key}'"
+    command = "pwsh -NoProfile -ExecutionPolicy Bypass -File \"create_vm.ps1\" -TargetVm 'lab7-${each.key}' -StaticIp '${each.value.ip}' -NatPort ${each.value.nat_port} -MemoryMb ${each.value.ram} -CpuCount ${each.value.cpus} -SshKey '${var.ssh_key}'"
   }
 
   provisioner "local-exec" {

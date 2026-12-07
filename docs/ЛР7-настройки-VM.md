@@ -131,9 +131,28 @@ sudo docker ps --format '{{.Names}}\t{{.Image}}\t{{.Status}}'
 
 **P1-4. `concurrent = 1` — устранено.**
 Единственный слот занимал зависший `container-check`, pipeline #9 стоял целиком.
-*Сделано:* `concurrent = 2` и `pull_policy = "if-not-present"` в
-`/etc/gitlab-runner/config.toml`; роль `runner` теперь задаёт оба параметра сама.
-Ограничение остаётся по памяти: 956 МБ мало для DinD + сборки образа.
+*Сделано:* `runner_concurrent: 2` в `inventory/preproduction/hosts.yml` (роль
+`runner` сама приводит `concurrent` и `pull_policy = "if-not-present"` в
+`config.toml`). Пока на VM было 1 ГБ, слот оставляли один; после расширения
+VM раннера до 6 ГБ / 4 vCPU два параллельных job'а с DinD проходят без OOM.
+
+**P0-4. GitLab уходил в 502/timeout под нагрузкой CI — устранено.**
+Симптом: во время прогона `/-/health` и `/api/v4` отдавали 502 либо не
+отвечали десятками секунд, job'ы ждали API. Причина — профиль omnibus по
+умолчанию на VM 2 vCPU / 6 ГБ: 4 тяжёлых процесса puma (~4 ГБ RSS), sidekiq
+с 25 потоками, плюс полный мониторинг (prometheus, alertmanager,
+gitlab/postgres/redis-exporter). Свободной памяти оставалось < 1.5 ГБ.
+*Сделано:*
+- VM `lab7-gitlab` → **8 ГБ / 4 vCPU** (`terraform/main.tf`, `create_vm.ps1`
+  получил параметр `-CpuCount`);
+- в `ansible/roles/gitlab/templates/docker-compose.gitlab.yml.j2` задано
+  `puma['worker_processes']=2`, `puma['min/max_threads']=2/4`,
+  `sidekiq['concurrency']=4`, `prometheus_monitoring['enable']=false`;
+- применено через `ansible-playbook --limit gitlab` + пересоздание контейнера.
+*Проверено:* в `gitlab-ctl status` больше нет prometheus/alertmanager и
+экспортеров; free RAM ~3 ГБ вместо ~1.4; API отвечает 170–250 мс
+(ранее — таймауты по 30–60 с и 502). Pipeline #27 (`f1676d5`) — success,
+все 17 автоматических job'ов зелёные.
 
 **P1-5. GitLab перезапускался во время прогона.**
 `coverage` упал не по коду: `dial tcp 192.168.56.20:8929: connect: connection refused`
