@@ -129,12 +129,14 @@ sudo docker ps --format '{{.Names}}\t{{.Image}}\t{{.Status}}'
 Осталось предзагрузить на runner `docker:29.10.1-dind`, `gitleaks`, `trivy`:
 без этого job'ы, которым нужен свежий образ, по-прежнему зависят от внешней сети.
 
-**P1-4. `concurrent = 1` — устранено.**
-Единственный слот занимал зависший `container-check`, pipeline #9 стоял целиком.
-*Сделано:* `runner_concurrent: 2` в `inventory/preproduction/hosts.yml` (роль
-`runner` сама приводит `concurrent` и `pull_policy = "if-not-present"` в
-`config.toml`). Пока на VM было 1 ГБ, слот оставляли один; после расширения
-VM раннера до 6 ГБ / 4 vCPU два параллельных job'а с DinD проходят без OOM.
+**P1-4. `concurrent = 1` — оставлено осознанно (2 слота проверены и откатаны).**
+Единственный слот занимал зависший `container-check`, pipeline #9 стоял целиком;
+проблема была не в числе слотов, а в зависшем job'е.
+*Проверено:* `runner_concurrent: 2` (VM раннера 6 ГБ / 4 vCPU) → load average
+на раннере ~52, job'ы замедляются в 4-7 раз (deps-check 100 → 635 с,
+container-check 358 → 847 с), пайплайн не ускоряется. Поэтому в
+`inventory/preproduction/hosts.yml` оставлен **1 слот**, а `pull_policy`
+(`if-not-present`) роль задаёт сама. Итог: предсказуемый прогон ~35 минут.
 
 **P0-4. GitLab уходил в 502/timeout под нагрузкой CI — устранено.**
 Симптом: во время прогона `/-/health` и `/api/v4` отдавали 502 либо не
