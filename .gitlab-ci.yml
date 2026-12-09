@@ -764,7 +764,13 @@ ansible-deploy:
       artifacts: false
   script:
     - apt-get update && apt-get install -y --no-install-recommends openssh-client python3-pip
-    - pip install --no-cache-dir ansible
+    # ansible-core 2.22 ломает become для непривилегированного пользователя:
+    # при подготовке tmp-файлов он зовёт chmod с оператором "A", которого нет
+    # в chmod целевой VM ("invalid operator (expected +, -, or =, but found A)").
+    # Задача "Start StudentTrack services" идёт с become_user=studenttrack,
+    # поэтому падал весь ansible-deploy (#35). Ветка 2.18 — та же, что в
+    # infra-check и в локальной инструкции; на ней провижининг проходит.
+    - pip install --no-cache-dir "ansible-core>=2.18,<2.19"
     - ansible-galaxy collection install -r ansible/collections/requirements.yml
     - mkdir -m 700 -p ~/.ssh
     - printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519

@@ -74,10 +74,33 @@ export NGINX_PORT="${NGINX_PORT:-8080}"
 
 # db — обновляем; nginx — НЕ пересоздаём (точка входа должна работать всегда).
 compose up -d --no-build db
+
+# Ждём healthy у db. Без этого `compose run --no-deps` стартует раньше, чем
+# контейнер db получил адрес в сети, и Docker embedded DNS ещё не отдаёт имя
+# "db" — psycopg падает с "failed to resolve host 'db'" (наблюдалось в #35).
+for attempt in $(seq 1 60); do
+  db_health="$(compose ps --status running --format '{{.Health}}' db 2>/dev/null | head -1)"
+  [ "$db_health" = "healthy" ] && break
+  [ "$attempt" -eq 60 ] && { echo "db не стал healthy за 120с" >&2; compose ps db; exit 1; }
+  sleep 2
+done
+
 compose up -d --no-recreate --no-build nginx
 
 # Миграции — one-shot ДО старта приложения (expand/contract).
-compose run --rm --no-deps "web-${target}" python -m flask --app run db upgrade
+# Повторяем при сбое: DNS внутри Docker может отвалиться на секунду под
+# нагрузкой (pull образов, старт контейнеров), и разовый провал не должен
+# ронять весь релиз.
+migrate_ok=0
+for attempt in $(seq 1 5); do
+  if compose run --rm --no-deps "web-${target}" python -m flask --app run db upgrade; then
+    migrate_ok=1
+    break
+  fi
+  echo "Миграция не прошла (попытка ${attempt}/5), повтор через 5с" >&2
+  sleep 5
+done
+[ "$migrate_ok" -eq 1 ] || { echo "Миграции не применились" >&2; exit 1; }
 
 # Накатываем релиз в НЕАКТИВНЫЙ слот (уже на новой схеме).
 compose up -d --no-build "web-${target}"
