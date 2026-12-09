@@ -845,7 +845,14 @@ rollback_preproduction:
   needs: []
   script:
     - apk add --no-cache openssh-client
-    - test -n "${DEPLOY_HOST:-}" && test -n "${DEPLOY_USER:-}" && test -n "${DEPLOY_SSH_PRIVATE_KEY:-}" && test -n "${DEPLOY_KNOWN_HOSTS:-}"
+    # Цепочка `test -n A && test -n B` job НЕ останавливает: под `set -e` отказ
+    # команды, которая не последняя в AND-списке, игнорируется. Job продолжался
+    # и падал на `usage: ssh` с пустыми переменными. Проверяем каждую явно.
+    - |
+      for name in DEPLOY_HOST DEPLOY_USER DEPLOY_SSH_PRIVATE_KEY DEPLOY_KNOWN_HOSTS; do
+        eval "value=\${$name:-}"
+        [ -n "$value" ] || { echo "$name is not set" >&2; exit 1; }
+      done
     - mkdir -m 700 -p ~/.ssh
     - printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
     - chmod 600 ~/.ssh/id_ed25519
