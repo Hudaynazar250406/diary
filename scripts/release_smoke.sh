@@ -24,9 +24,22 @@ health="$($CURL "$BASE_URL/health")" || fail "GET /health is not reachable"
 json_has "$health" '"status"[[:space:]]*:[[:space:]]*"ok"' || fail "unexpected /health payload: $health"
 
 # 2. Версия работающего релиза.
-version="$($CURL "$BASE_URL/version")" || fail "GET /version is not reachable"
-json_has "$version" "\"version\"[[:space:]]*:[[:space:]]*\"$EXPECTED_VERSION\"" \
-  || fail "running version does not match expected $EXPECTED_VERSION: $version"
+# `nginx -s reload` асинхронный: старые воркеры доживают несколько сотен
+# миллисекунд и могут ещё отдать предыдущий слот. Одиночная проверка из-за
+# этого падала на исправном релизе ("running version does not match"), поэтому
+# сверяем версию с повторами.
+attempt=1
+while :; do
+  version="$($CURL "$BASE_URL/version")" || fail "GET /version is not reachable"
+  if json_has "$version" "\"version\"[[:space:]]*:[[:space:]]*\"$EXPECTED_VERSION\""; then
+    break
+  fi
+  if [ "$attempt" -ge 10 ]; then
+    fail "running version does not match expected $EXPECTED_VERSION: $version"
+  fi
+  attempt=$((attempt + 1))
+  sleep 1
+done
 
 # 3. Страница регистрации отдается приложением.
 $CURL "$BASE_URL/register" | grep -q "<form" || fail "GET /register does not return a form"
