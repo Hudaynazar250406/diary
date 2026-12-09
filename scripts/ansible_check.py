@@ -84,8 +84,7 @@ def main():
     )
     bare_identifier = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
     yaml_files = sorted(
-        p for p in ANSIBLE.rglob("*")
-        if p.suffix in (".yml", ".yaml") and p.name != "secrets.yml"
+        p for p in ANSIBLE.rglob("*") if p.suffix in (".yml", ".yaml") and p.name != "secrets.yml"
     ) + sorted((ROOT / "deploy").glob("*.yml"))
     for path in yaml_files:
         for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
@@ -96,7 +95,7 @@ def main():
                 continue
             raw = match.group("value").strip()
             quoted = len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'"
-            value = raw.strip('"\'')
+            value = raw.strip("\"'")
             if not value or value in ("~", "null", "[]", "{}"):
                 continue
             if value.startswith("{{"):  # ссылка на Vault/переменную
@@ -105,9 +104,7 @@ def main():
                 continue
             if not quoted and bare_identifier.match(value):  # имя переменной без кавычек
                 continue
-            raise SystemExit(
-                f"Possible hardcoded secret: {path.relative_to(ROOT)}:{lineno}: {line.strip()}"
-            )
+            raise SystemExit(f"Possible hardcoded secret: {path.relative_to(ROOT)}:{lineno}: {line.strip()}")
     if "BEGIN OPENSSH PRIVATE KEY" in tracked_text:
         raise SystemExit("Private key material found in Ansible files")
 

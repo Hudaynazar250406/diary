@@ -71,13 +71,7 @@ def encrypt(text: str, password: str) -> str:
     encryptor = Cipher(algorithms.AES(key), modes.CTR(iv)).encryptor()
     ciphertext = encryptor.update(padded) + encryptor.finalize()
     signature = hmac.new(hmac_key, ciphertext, hashlib.sha256).digest()
-    payload = (
-        salt.hex().encode()
-        + b"\n"
-        + signature.hex().encode()
-        + b"\n"
-        + ciphertext.hex().encode()
-    )
+    payload = salt.hex().encode() + b"\n" + signature.hex().encode() + b"\n" + ciphertext.hex().encode()
     body = payload.hex()
     wrapped = "\n".join(body[i : i + 80] for i in range(0, len(body), 80))
     return f"{HEADER}\n{wrapped}\n"
