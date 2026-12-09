@@ -58,6 +58,27 @@
   # Изменение раскладки должно доехать до запущенных сервисов.
   notify: Restart StudentTrack
 
+# upstream.conf — рантайм-состояние blue-green (в .gitignore). deploy.sh создаёт
+# его при первом релизе; при провижининге чистой машины файла ещё нет, а compose
+# монтирует его в nginx. Без файла Docker создал бы каталог с тем же именем и
+# nginx не стартовал бы. force: false — не перетираем состояние активного слота.
+- name: Ensure blue-green upstream switch exists
+  ansible.builtin.copy:
+    dest: "{{ studenttrack_root }}/deploy/upstream.conf"
+    content: "set $upstream \"web-blue\";\n"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0644"
+    force: false
+
+- name: Create deploy config directory (/etc/studenttrack)
+  ansible.builtin.file:
+    path: /etc/studenttrack
+    state: directory
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0750"
+
 - name: Create deploy env file (ЛР6 CD target)
   ansible.builtin.template:
     src: preprod.env.j2
@@ -84,7 +105,10 @@
 
 - name: Start StudentTrack services when deployment is configured
   ansible.builtin.command:
-    cmd: docker compose --env-file .env.deploy -f {{ studenttrack_compose_file }} up -d --no-build
+    # --wait ждёт healthy-состояния контейнеров. Без него smoke_check стартует
+    # через доли секунды после `up -d`, когда приложение ещё не поднялось,
+    # и первый прогон на чистой машине ложно падает с 502.
+    cmd: docker compose --env-file .env.deploy -f {{ studenttrack_compose_file }} up -d --no-build --wait --wait-timeout 180
     chdir: "{{ studenttrack_root }}"
   become_user: "{{ studenttrack_user }}"
   register: studenttrack_compose_up
