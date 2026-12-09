@@ -8,10 +8,25 @@
       {
         "insecure-registries": ["{{ registry_hostname }}:{{ registry_port }}"]
       }
+  # Без перезапуска daemon.json не применяется: пакет docker.io стартует службу
+  # ещё в роли common, а `state: started` ниже на работающей службе ничего не
+  # делает. Из-за этого `docker login/pull` шли по HTTPS к HTTP-registry и
+  # падали с "server gave HTTP response to HTTPS client".
+  notify: Restart docker
 
 - name: Add application user to Docker group
   ansible.builtin.user:
     name: "{{ studenttrack_user }}"
+    groups: docker
+    append: true
+    state: present
+
+# CD (deploy_preproduction) выполняет docker compose на этой же машине от
+# deploy_user, а не от studenttrack. Без группы docker деплой падал с
+# "permission denied while trying to connect to the docker API".
+- name: Add deploy user to Docker group
+  ansible.builtin.user:
+    name: "{{ deploy_user }}"
     groups: docker
     append: true
     state: present
