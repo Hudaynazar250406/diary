@@ -760,23 +760,22 @@ ansible-deploy:
   services: []
   before_script: []
   variables:
-    # ansible/ansible.cfg из корня репозитория не читается: Ansible ищет
-    # ./ansible.cfg относительно cwd. Поэтому флаг дублируется переменной.
-    # Нужен для become_user=studenttrack: если setfacl недоступен, Ansible
-    # иначе падает на Solaris-синтаксисе chmod A+user:… (см. group_vars/all.yml,
-    # пакет acl). Это запасной путь, а не основной.
+    # Задача "Start StudentTrack services" идёт с become_user=studenttrack
+    # (непривилегированный пользователь без sudo). Ansible перед этим пытается
+    # выдать ему доступ к своим tmp-файлам: setfacl → chmod u+rwx → chown →
+    # macOS/Solaris-ветки. Если acl на цели нет (setfacl отсутствует), chown
+    # от test невозможен, и Ansible уходит на Solaris-синтаксис
+    # `chmod A+user:…`, которого GNU chmod не понимает:
+    # "chmod: invalid operator (expected +, -, or =, but found A)".
+    # Основное лечение — пакет acl в studenttrack_required_packages
+    # (group_vars/all.yml). Эта переменная — запасной путь: разрешает
+    # world-readable tmp-файлы вместо падения. Имя переменной строго
+    # ANSIBLE_SHELL_ALLOW_WORLD_READABLE_TEMP (env для shell-опции
+    # world_readable_temp); ANSIBLE_ALLOW_WORLD_READABLE_TMPFILES удалена
+    # из ansible-core 2.16 и молча игнорируется.
     ANSIBLE_SHELL_ALLOW_WORLD_READABLE_TEMP: "True"
   tags: [lab5-python]
   interruptible: false
-  variables:
-    # Задача "Start StudentTrack services" идёт с become_user=studenttrack
-    # (непривилегированный пользователь без sudo). Ansible при этом пытается
-    # выставить права на свои tmp-файлы через `chmod` с оператором "A",
-    # которого GNU chmod не понимает: "chmod: invalid operator ... found A" —
-    # падал весь ansible-deploy (#35, #46) и на ansible-core 2.22, и на 2.18.
-    # Флаг заставляет Ansible использовать world-readable tmp-файлы и не
-    # трогать права, минуя сломанный путь.
-    ANSIBLE_ALLOW_WORLD_READABLE_TMPFILES: "True"
   resource_group: studenttrack-preproduction
   environment:
     name: preproduction
@@ -790,12 +789,10 @@ ansible-deploy:
       artifacts: false
   script:
     - apt-get update && apt-get install -y --no-install-recommends openssh-client python3-pip
-    # ansible-core 2.22 ломает become для непривилегированного пользователя:
-    # при подготовке tmp-файлов он зовёт chmod с оператором "A", которого нет
-    # в chmod целевой VM ("invalid operator (expected +, -, or =, but found A)").
-    # Задача "Start StudentTrack services" идёт с become_user=studenttrack,
-    # поэтому падал весь ansible-deploy (#35). Ветка 2.18 — та же, что в
-    # infra-check и в локальной инструкции; на ней провижининг проходит.
+    # ansible-core 2.18 — та же ветка, что в infra-check и в локальной
+    # инструкции. Версия тут ни при чём: падение с "chmod ... found A"
+    # воспроизводилось и на 2.22, и на 2.18 — причина была в отсутствии
+    # пакета acl на целевой VM (см. variables выше).
     - pip install --no-cache-dir "ansible-core>=2.18,<2.19"
     # galaxy.ansible.com периодически не резолвится (DNS стенда нестабилен:
     # 10.0.2.3 отдаёт то 5/5, то 0/5 в течение минуты). Разовый сбой сети не
