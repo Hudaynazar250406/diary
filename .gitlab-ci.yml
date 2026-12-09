@@ -759,8 +759,24 @@ ansible-deploy:
   image: python:3.13-slim
   services: []
   before_script: []
+  variables:
+    # ansible/ansible.cfg из корня репозитория не читается: Ansible ищет
+    # ./ansible.cfg относительно cwd. Поэтому флаг дублируется переменной.
+    # Нужен для become_user=studenttrack: если setfacl недоступен, Ansible
+    # иначе падает на Solaris-синтаксисе chmod A+user:… (см. group_vars/all.yml,
+    # пакет acl). Это запасной путь, а не основной.
+    ANSIBLE_SHELL_ALLOW_WORLD_READABLE_TEMP: "True"
   tags: [lab5-python]
   interruptible: false
+  variables:
+    # Задача "Start StudentTrack services" идёт с become_user=studenttrack
+    # (непривилегированный пользователь без sudo). Ansible при этом пытается
+    # выставить права на свои tmp-файлы через `chmod` с оператором "A",
+    # которого GNU chmod не понимает: "chmod: invalid operator ... found A" —
+    # падал весь ansible-deploy (#35, #46) и на ansible-core 2.22, и на 2.18.
+    # Флаг заставляет Ansible использовать world-readable tmp-файлы и не
+    # трогать права, минуя сломанный путь.
+    ANSIBLE_ALLOW_WORLD_READABLE_TMPFILES: "True"
   resource_group: studenttrack-preproduction
   environment:
     name: preproduction

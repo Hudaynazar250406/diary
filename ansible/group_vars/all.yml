@@ -30,6 +30,11 @@ studenttrack_required_packages:
   - curl
   - docker.io
   - docker-compose-v2
+  # acl нужен Ansible: при become_user на непривилегированного пользователя он
+  # выставляет права на tmp-файлы через setfacl. Без пакета setfacl отсутствует,
+  # Ansible уходит на Solaris-синтаксис `chmod A+user:…` (GNU chmod его не
+  # понимает) и падает с "invalid operator … found A".
+  - acl
 
 # --- GitLab (control plane) ---
 gitlab_host: "192.168.56.20"
