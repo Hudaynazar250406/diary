@@ -4,8 +4,12 @@
     path: "{{ studenttrack_root }}"
     state: directory
     owner: "{{ studenttrack_user }}"
-    group: "{{ studenttrack_user }}"
-    mode: "0750"
+    # Каталог пишется одинаково из двух ролей: контейнеры/стек — сервисным
+    # пользователем, а CD (deploy.sh из GitLab) — deploy_user. Иначе deploy
+    # падал на записи .release-state.tmp (Permission denied), а ansible-deploy
+    # забирал доступ у deploy_user (было 0750 studenttrack:studenttrack).
+    group: "{{ deploy_user }}"
+    mode: "2775"
 
 - name: Install environment template without secrets
   ansible.builtin.template:
