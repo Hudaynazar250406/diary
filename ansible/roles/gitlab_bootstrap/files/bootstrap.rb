@@ -1,7 +1,9 @@
+# Пароль приходит только из окружения (Vault → BOOTSTRAP_ROOT_PASSWORD).
+# Дефолта в коде нет: иначе пароль снова оказался бы в Git открытым текстом.
+root_password = ENV.fetch("BOOTSTRAP_ROOT_PASSWORD")
 u = User.find_by_username("root")
 raise "no root user" unless u
-u.update!(password: ENV.fetch("BOOTSTRAP_ROOT_PASSWORD", "Studenttrack!2026"),
-          password_confirmation: ENV.fetch("BOOTSTRAP_ROOT_PASSWORD", "Studenttrack!2026"))
+u.update!(password: root_password, password_confirmation: root_password)
 puts "PASSWORD_SET"
 
 ns = u.namespace

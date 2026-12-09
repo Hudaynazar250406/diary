@@ -1,3 +1,5 @@
 ---
-# Пароль root нового GitLab (для первичного bootstrap). Переопределяется Vault.
-gitlab_root_password: "Studenttrack!2026"
+# Пароль root нового GitLab (для первичного bootstrap).
+# Значение живёт только в Vault (group_vars/secrets.yml → vault_gitlab_root_password):
+# в Git открытого текста нет, это проверяет scripts/ansible_check.py.
+gitlab_root_password: "{{ vault_gitlab_root_password }}"

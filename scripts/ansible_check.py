@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Static checks for the LR7 Ansible infrastructure contract."""
 
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -71,10 +72,42 @@ def main():
 
     tracked_text = "\n".join(path.read_text(encoding="utf-8") for path in required)
     # Хардкод секретов запрещён; ссылки на Vault/CI-переменные ({{ ... }}) — допустимы.
-    for line in tracked_text.splitlines():
-        is_secret_key = "password: " in line or "private_key: " in line
-        if is_secret_key and "{{" not in line:
-            raise SystemExit(f"Possible hardcoded secret: {line.strip()}")
+    #
+    # Раньше проверка смотрела только строки с "password: " и пропускала ключи
+    # вида gitlab_root_password — из-за этого пароль root GitLab лежал в Git
+    # открытым текстом, а infra-check оставался зелёным. Теперь сканируются все
+    # YAML Ansible, а ключ ловится по любому суффиксу (password/passwd/secret/
+    # token/private_key).
+    secret_key = re.compile(
+        r"^\s*[\w.-]*(?:password|passwd|secret|token|private_key)[\w.-]*\s*:\s*(?P<value>.+?)\s*$",
+        re.IGNORECASE,
+    )
+    bare_identifier = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+    yaml_files = sorted(
+        p for p in ANSIBLE.rglob("*")
+        if p.suffix in (".yml", ".yaml") and p.name != "secrets.yml"
+    ) + sorted((ROOT / "deploy").glob("*.yml"))
+    for path in yaml_files:
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if line.lstrip().startswith("#"):
+                continue
+            match = secret_key.match(line)
+            if not match:
+                continue
+            raw = match.group("value").strip()
+            quoted = len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'"
+            value = raw.strip('"\'')
+            if not value or value in ("~", "null", "[]", "{}"):
+                continue
+            if value.startswith("{{"):  # ссылка на Vault/переменную
+                continue
+            if value.startswith("${"):  # подстановка compose/окружения
+                continue
+            if not quoted and bare_identifier.match(value):  # имя переменной без кавычек
+                continue
+            raise SystemExit(
+                f"Possible hardcoded secret: {path.relative_to(ROOT)}:{lineno}: {line.strip()}"
+            )
     if "BEGIN OPENSSH PRIVATE KEY" in tracked_text:
         raise SystemExit("Private key material found in Ansible files")
 
