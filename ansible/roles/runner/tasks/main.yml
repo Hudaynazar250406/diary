@@ -61,11 +61,24 @@
     insertafter: '^\[runners\.docker\]'
   register: runner_pull_policy_cfg
 
+# DNS для job- и service-контейнеров (включая DinD). Внутри job демон DinD
+# тянет базовые образы с Docker Hub; когда резолвер публичного DNS (1.1.1.1)
+# из контейнера недоступен, сборка падает на `lookup registry-1.docker.io:
+# i/o timeout`. 10.0.2.3 — DNS-прокси NAT VirtualBox (форвардит через хост),
+# 8.8.8.8 — резерв.
+- name: Set DNS for job and service containers
+  ansible.builtin.lineinfile:
+    path: /etc/gitlab-runner/config.toml
+    regexp: '^\s*dns\s*='
+    line: '    dns = {{ runner_dns | to_json }}'
+    insertafter: '^\[runners\.docker\]'
+  register: runner_dns_cfg
+
 - name: Restart runner to apply config changes
   ansible.builtin.systemd:
     name: gitlab-runner
     state: restarted
-  when: runner_concurrent_cfg.changed or runner_pull_policy_cfg.changed
+  when: runner_concurrent_cfg.changed or runner_pull_policy_cfg.changed or runner_dns_cfg.changed
 
 - name: Ensure runner service is enabled and running
   ansible.builtin.systemd:

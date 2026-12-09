@@ -3,3 +3,19 @@
   ansible.builtin.package:
     name: "{{ studenttrack_required_packages }}"
     state: present
+
+# VM после VirtualBox savestate/restore может проснуться с часами в прошлом:
+# из-за сдвига ломаются apt (`Release file is not valid yet`), TLS к Docker Hub
+# и токены GitLab. Включаем автоматическую синхронизацию времени.
+- name: Ensure time synchronization is enabled
+  ansible.builtin.command:
+    cmd: timedatectl set-ntp true
+  changed_when: false
+  failed_when: false
+
+- name: Ensure systemd-timesyncd is running
+  ansible.builtin.systemd:
+    name: systemd-timesyncd
+    enabled: true
+    state: started
+  failed_when: false
