@@ -50,9 +50,11 @@ runner_tag: "lab5-python"
 # целиком. 2 — общий дефолт; окруженческие значения — в
 # inventory/<env>/group_vars/runner.yml (для preproduction измеренный оптимум 1).
 runner_concurrent: 2
-# DNS для контейнеров job'ов: 10.0.2.3 — DNS-прокси NAT VirtualBox,
-# 8.8.8.8 — резерв (публичный DNS из контейнера периодически недоступен).
-runner_dns: ["10.0.2.3", "8.8.8.8"]
+# DNS для контейнеров job'ов. Только 10.0.2.3 — DNS-прокси NAT VirtualBox
+# (форвардит через хост). Второй публичный резолвер (8.8.8.8) ломает musl-
+# резолвер Alpine: при двух nameserver'ах `apk add` стабильно падал с
+# "DNS: transient error", хотя с одним сервером всё работает.
+runner_dns: ["10.0.2.3"]
 # runner_token -> vault_runner_token (group_vars/secrets.yml, Vault)
 
 # --- Preprod (цель CD) ---
