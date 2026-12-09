@@ -241,7 +241,17 @@ infra-check:
   before_script:
     # ansible-core 2.18+ — первая ветка, поддерживающая Python 3.13 как контроллер.
     - python -m pip install --quiet --no-cache-dir "ansible-core>=2.18,<2.19"
-    - ansible-galaxy collection install -r ansible/collections/requirements.yml
+    # galaxy.ansible.com периодически не резолвится (DNS стенда нестабилен:
+    # 10.0.2.3 отдаёт то 5/5, то 0/5 в течение минуты). Разовый сбой сети не
+    # должен ронять проверку — повторяем установку.
+    - |
+      ok=0
+      for attempt in 1 2 3; do
+        if ansible-galaxy collection install -r ansible/collections/requirements.yml; then ok=1; break; fi
+        echo "ansible-galaxy: попытка ${attempt}/3 не удалась, повтор через 10с" >&2
+        sleep 10
+      done
+      [ "$ok" -eq 1 ]
   script:
     - 'echo "→ контракт ролей, отсутствие секретов и лишних портов"'
     # Проверка включает разбор site.yml/bootstrap.yml/playbooks и инвентарей
@@ -771,7 +781,17 @@ ansible-deploy:
     # поэтому падал весь ansible-deploy (#35). Ветка 2.18 — та же, что в
     # infra-check и в локальной инструкции; на ней провижининг проходит.
     - pip install --no-cache-dir "ansible-core>=2.18,<2.19"
-    - ansible-galaxy collection install -r ansible/collections/requirements.yml
+    # galaxy.ansible.com периодически не резолвится (DNS стенда нестабилен:
+    # 10.0.2.3 отдаёт то 5/5, то 0/5 в течение минуты). Разовый сбой сети не
+    # должен ронять проверку — повторяем установку.
+    - |
+      ok=0
+      for attempt in 1 2 3; do
+        if ansible-galaxy collection install -r ansible/collections/requirements.yml; then ok=1; break; fi
+        echo "ansible-galaxy: попытка ${attempt}/3 не удалась, повтор через 10с" >&2
+        sleep 10
+      done
+      [ "$ok" -eq 1 ]
     - mkdir -m 700 -p ~/.ssh
     - printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
     - chmod 600 ~/.ssh/id_ed25519
