@@ -1,5 +1,5 @@
 .PHONY: setup run test quality format-check sast deps-check audit health verify coverage mutation
-.PHONY: migrate backup restore up down dev-db container-check release-checks
+.PHONY: migrate backup restore up down dev-db container-check release-checks validate-ci ci-vars
 .PHONY: migrate-check backup-check
 
 PYTHON ?= python
@@ -110,3 +110,15 @@ container-check:
 release-checks:
 	@echo "Running release rejection scenarios..."
 	bash scripts/release_checks.sh
+
+# Валидация .gitlab-ci.yml через GitLab API (нужен GITLAB_TOKEN).
+validate-ci:
+	@echo "Validating .gitlab-ci.yml via GitLab API..."
+	bash scripts/ci_validate.sh
+	@echo "CI config is valid."
+
+# Загрузка CI/CD-переменных из .ci-vars.env в GitLab (нужен GITLAB_TOKEN).
+ci-vars:
+	@echo "Uploading CI/CD variables from .ci-vars.env..."
+	bash scripts/ci_set_vars.sh
+	@echo "CI variables uploaded."
