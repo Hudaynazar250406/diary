@@ -238,28 +238,20 @@ infra-check:
   # раннера и подвешивал job на «Waiting for services».
   services: []
   needs: []
-  before_script:
-    # ansible-core 2.18+ — первая ветка, поддерживающая Python 3.13 как контроллер.
-    - python -m pip install --quiet --no-cache-dir "ansible-core>=2.18,<2.19"
-    # galaxy.ansible.com периодически не резолвится (DNS стенда нестабилен:
-    # 10.0.2.3 отдаёт то 5/5, то 0/5 в течение минуты). Разовый сбой сети не
-    # должен ронять проверку — повторяем установку.
-    - |
-      ok=0
-      for attempt in 1 2 3; do
-        if ansible-galaxy collection install -r ansible/collections/requirements.yml; then ok=1; break; fi
-        echo "ansible-galaxy: попытка ${attempt}/3 не удалась, повтор через 10с" >&2
-        sleep 10
-      done
-      [ "$ok" -eq 1 ]
+  before_script: []
   script:
     - 'echo "→ контракт ролей, отсутствие секретов и лишних портов"'
-    # Проверка включает разбор site.yml/bootstrap.yml/playbooks и инвентарей
-    # как YAML: play -> hosts -> роли должны существовать.
-    # `ansible-playbook --syntax-check` здесь не подходит: он загружает
-    # vars_files и требует расшифровать group_vars/secrets.yml, то есть
-    # vault-пароль в CI (ERROR! Attempting to decrypt but no vault secrets
-    # found). Секреты в переменные CI не выносятся.
+    # `scripts/ansible_check.py` — чисто структурная проверка (re + pathlib):
+    # разбор site.yml/bootstrap.yml/инвентарей как YAML, play -> hosts -> роли
+    # существуют, секреты/порты/ключи не закоммичены. Ей НЕ нужны ни
+    # ansible-core, ни коллекция community.general, ни Vault.
+    #
+    # Раньше здесь ставили ansible-core и тянули коллекцию из galaxy.ansible.com —
+    # из-за нестабильной сети стенда job регулярно падал на
+    # "Connection reset by peer" (galaxy.ansible.com), хотя самой проверке
+    # сеть не нужна. Убрал оба шага: проверка стала сетенезависимой.
+    # `ansible-playbook --syntax-check` здесь сознательно не используется —
+    # он требует расшифровать group_vars/secrets.yml (vault-пароль в CI).
     - python scripts/ansible_check.py
 
 # --- security ------------------------------------------------------------
