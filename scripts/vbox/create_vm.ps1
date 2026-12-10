@@ -39,7 +39,7 @@ function Ensure-SourceRunning {
 }
 
 # --- 0. Если целевая VM уже настроена и доступна — ничего не делаем ---
-# Идемпотентность повторного terraform apply: не трогаем работающие VM
+# Идемпотентность повторного запуска: не трогаем работающие VM
 # (modifyvm на running-VM падает, а ждать SSH на отсутствующий NAT-порт — таймаут).
 if ((VmExists $TargetVm) -and (VmState $TargetVm) -eq "running") {
     & ssh @sshBase "test@$StaticIp" "true" 2>$null | Out-Null

@@ -6,6 +6,8 @@
 #   registry — отдельный registry:2 (TLS + htpasswd)
 #   runner   — GitLab Runner (docker executor)
 #   app      — preprod: Docker + StudentTrack + smoke
+#   probe    — демонстрационная VM: тот же провижининг, но deploy/smoke выключены
+#              (стек не запускается: образов приложения на ней нет)
 #
 # Запуск:
 #   ansible-playbook -i inventory/preproduction site.yml \
@@ -55,3 +57,17 @@
     - role: firewall
     - role: studenttrack
     - role: smoke_check
+
+# Демонстрационная VM (192.168.56.99): показываем, что Ansible превращает
+# «голую» машину в настроенный узел. Стек не запускается
+# (studenttrack_deploy=false в инвентаре) — на машине нет образов приложения.
+- name: Probe VM (демонстрация провижининга)
+  hosts: probe
+  become: true
+  vars_files:
+    - group_vars/secrets.yml
+  roles:
+    - role: common
+    - role: users
+    - role: docker
+    - role: studenttrack

@@ -262,8 +262,6 @@ infra-check:
     # found). Секреты в переменные CI не выносятся.
     - python scripts/ansible_check.py
 
-
-
 # --- security ------------------------------------------------------------
 
 sast:
