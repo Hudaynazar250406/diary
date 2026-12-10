@@ -141,6 +141,30 @@ def check_dashboard() -> None:
     if stray:
         fail("дашборд ссылается на неизвестные метрики: " + ", ".join(stray))
 
+    # Панель-индикатор (stat) обязана показывать ОДНО текущее значение.
+    # Без values:false и instant:true Grafana на range-запросе рисует
+    # плитку на каждую точку ряда, и «Доступность БД» превращается в
+    # мозаику из истории: красные квадраты остаются от давно прошедшего
+    # инцидента и выглядят как текущая авария.
+    for panel in panels:
+        if panel.get("type") != "stat":
+            continue
+        options = panel.get("options", {})
+        reduce_options = options.get("reduceOptions", {})
+        if not reduce_options.get("calcs"):
+            fail(f"у панели «{panel.get('title')}» не задан расчёт (reduceOptions.calcs)")
+        if reduce_options.get("values") is not False:
+            fail(
+                f"у панели «{panel.get('title')}» не выставлено values: false — "
+                "она покажет всю историю плитками вместо текущего значения"
+            )
+        for target in panel.get("targets", []):
+            if not target.get("instant"):
+                fail(
+                    f"у панели «{panel.get('title')}» запрос не мгновенный (instant: true) — "
+                    "stat-панель должна брать последнюю точку, а не ряд"
+                )
+
 
 def check_datasource_uid_matches() -> None:
     """Дашборд ссылается на uid=prometheus — источник обязан иметь такой uid."""
