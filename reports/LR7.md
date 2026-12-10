@@ -39,7 +39,6 @@ Playbook разделён на **10 переиспользуемых ролей*
 
 VM создаются скриптом `scripts/vbox/create_vm.ps1` (клон «золотой базы»
 `lab7-golden`, настройка netplan/hostname/sudo через `VBoxManage`).
-**Terraform в ЛР7 не используется** — см. раздел 5.
 
 ### 1.3 Непрерывная интеграция
 
@@ -100,11 +99,4 @@ ansible-playbook -i ansible/inventory/preproduction ansible/site.yml \
 - `/health` → `{"status":"ok"}`, `/version` → тег релиза.
 - 3 контейнера на preprod — `healthy`; blue-green переключён.
 
-## 5. Почему в проекте нет Terraform
 
-Единственный VirtualBox-провайдер (`terra-farm/virtualbox`) — alpha и
-несовместим с VirtualBox 7.2. Вариант «Terraform + `local-exec` + `VBoxManage`» —
-не IaC, а обёртка над скриптом: нет реального ресурса в state, нет провайдера,
-в CI не запускается. Поэтому Terraform не используется, а VM создаются скриптом.
-IaC-часть ЛР7 реализована на Ansible: декларативные роли, идемпотентность,
-Vault, инвентари и проверка в CI.
