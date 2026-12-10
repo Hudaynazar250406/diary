@@ -1,0 +1,12 @@
+---
+# Окруженческие настройки демонстрационной VM (probe).
+#
+# ВАЖНО о приоритете переменных Ansible: `vars:` внутри inventory-файла
+# (hosts.yml) имеет приоритет НИЖЕ, чем playbook `group_vars/all.yml`.
+# Поэтому переопределение deploy_user для probe обязано лежать здесь —
+# в inventory group_vars группы probe.
+#
+# Демонстрация: на «голой» машине нет пользователя deploy. Плейбук
+# (роль users) создаёт его, кладёт SSH-ключ из ansible/files и выдаёт
+# NOPASSWD-sudo — это и показываем перед комиссией.
+deploy_user: deploy

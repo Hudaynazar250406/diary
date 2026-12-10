@@ -1,4 +1,49 @@
 ---
+# Пользователь для эксплуатации (Ansible, CD, docker).
+# Это ключевая часть демонстрации: на «голой» машине такого пользователя нет,
+# его создаёт именно плейбук — вместе с sudo-правами и SSH-ключом.
+- name: Create deploy user
+  ansible.builtin.user:
+    name: "{{ deploy_user }}"
+    shell: "{{ deploy_user_shell }}"
+    groups: "{{ deploy_user_groups }}"
+    append: true
+    create_home: true
+    state: present
+
+- name: Ensure deploy user .ssh directory
+  ansible.builtin.file:
+    path: "/home/{{ deploy_user }}/.ssh"
+    state: directory
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0700"
+
+# Осознанно builtin.lineinfile, а не ansible.posix.authorized_key: не тянем
+# дополнительную коллекцию (в CI ставится только community.general).
+- name: Install deploy user SSH authorized keys
+  ansible.builtin.lineinfile:
+    path: "/home/{{ deploy_user }}/.ssh/authorized_keys"
+    line: "{{ lookup('file', playbook_dir + '/' + deploy_authorized_keys_file) }}"
+    create: true
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0600"
+
+# NOPASSWD нужен, чтобы Ansible и CD могли работать без пароля.
+# visudo -cf проверяет синтаксис до установки — иначе можно потерять sudo.
+- name: Allow passwordless sudo for deploy user
+  ansible.builtin.copy:
+    dest: "/etc/sudoers.d/99-{{ deploy_user }}-nopasswd"
+    content: "{{ deploy_user }} ALL=(ALL) NOPASSWD:ALL\n"
+    owner: root
+    group: root
+    mode: "0440"
+    validate: "visudo -cf %s"
+  when: deploy_sudo_nopasswd | bool
+
+# --- служебный пользователь приложения ------------------------------------
+
 - name: Create application group
   ansible.builtin.group:
     name: "{{ studenttrack_user }}"

@@ -20,6 +20,13 @@ studenttrack_root: /opt/studenttrack
 studenttrack_compose_file: deploy/docker-compose.deploy.yml
 # Пользователь, под которым CD (deploy_preproduction) заходит по SSH.
 deploy_user: test
+# Параметры этого пользователя — их создаёт роль `users` (демонстрация
+# провижининга «голой» машины): домашний каталог, группа sudo, ключ из
+# ansible/files, и NOPASSWD-sudo для неинтерактивной работы Ansible/CD.
+deploy_user_shell: /bin/bash
+deploy_user_groups: [sudo]
+deploy_sudo_nopasswd: true
+deploy_authorized_keys_file: files/deploy_authorized_keys
 postgres_user: studenttrack
 postgres_db: studenttrack
 nginx_port: 8080
