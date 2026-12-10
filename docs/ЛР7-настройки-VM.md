@@ -57,7 +57,7 @@ Docker 29.1.3 + compose 2.40.3, пользователь `test` с `sudo` без
 | Параметр | Требование | Факт |
 |---|---|---|
 | Executor | `docker`, `privileged = true` | да |
-| Тег | `lab5-python` | да |
+| Тег | `lab7-runner` | да |
 | `concurrent` | ≥ 2 | **1** |
 | `pull_policy` | `if-not-present` | **`always`** |
 | Volumes | `/certs/client`, `/cache` | да |
@@ -168,7 +168,7 @@ gitlab/postgres/redis-exporter). Свободной памяти оставал�
 |---|---|---|
 | `gitlab_external_url` | `http://192.168.56.20:8929` | `group_vars/all.yml` |
 | `registry_hostname` / `registry_port` | `192.168.56.22` / `5050` | `group_vars/all.yml` |
-| `runner_tag` | `lab5-python` | `group_vars/all.yml` |
+| `runner_tag` | `lab7-runner` | `group_vars/all.yml` |
 | `runner_concurrent` | `2` (1 блокировал очередь) | `group_vars/all.yml` |
 | `studenttrack_image_repository` | `192.168.56.22:5050/diary` | `group_vars/all.yml` |
 | `studenttrack_image_tag` | `release-18` (CI перекрывает через `--extra-vars`) | `inventory/preproduction/group_vars/app.yml` |

@@ -57,7 +57,7 @@ registry_user: "ci"
 
 # --- Runner ---
 runner_gitlab_url: "http://192.168.56.20:8929"
-runner_tag: "lab5-python"
+runner_tag: "lab7-runner"
 # 1 слот означал, что один долгий job (container-check) блокирует очередь
 # целиком. 2 — общий дефолт; окруженческие значения — в
 # inventory/<env>/group_vars/runner.yml (для preproduction измеренный оптимум 1).

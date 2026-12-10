@@ -162,7 +162,7 @@ python -m py_compile scripts/container_check.py
  git diff --check
 ```
 
-Также проверено, что локальный `lab5-python` runner использует Docker executor с:
+Также проверено, что локальный `lab7-runner` runner использует Docker executor с:
 
 ```toml
 privileged = true

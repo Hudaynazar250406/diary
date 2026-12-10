@@ -58,7 +58,7 @@ default:
       # Registry — отдельная VM (192.168.56.22:5050) с self-signed TLS.
       # insecure-registry позволяет демону DinD доверять этому сертификату.
       command: ["--insecure-registry=192.168.56.22:5050"]
-  tags: [lab5-python]
+  tags: [lab7-runner]
   interruptible: true
 
 # Общая часть всех job: TLS-подключение к демону DinD и ожидание готовности.
@@ -693,7 +693,7 @@ deploy_preproduction:
   image: ${DOCKER_CLI_IMAGE}
   services: []  # DinD здесь не нужен: docker выполняется на целевой машине по SSH.
   before_script: []
-  tags: [lab5-python]
+  tags: [lab7-runner]
   interruptible: false
   resource_group: studenttrack-preproduction
   environment:
@@ -755,7 +755,7 @@ ansible-deploy:
     # world_readable_temp); ANSIBLE_ALLOW_WORLD_READABLE_TMPFILES удалена
     # из ansible-core 2.16 и молча игнорируется.
     ANSIBLE_SHELL_ALLOW_WORLD_READABLE_TEMP: "True"
-  tags: [lab5-python]
+  tags: [lab7-runner]
   interruptible: false
   resource_group: studenttrack-preproduction
   environment:
@@ -813,7 +813,7 @@ rollback_preproduction:
   image: ${DOCKER_CLI_IMAGE}
   services: []
   before_script: []
-  tags: [lab5-python]
+  tags: [lab7-runner]
   interruptible: false
   resource_group: studenttrack-preproduction
   environment:

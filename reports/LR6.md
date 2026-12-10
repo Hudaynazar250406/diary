@@ -116,7 +116,7 @@ pre-production Compose (порт 8081, проект `studenttrack-release`).
   `postgres` стартует с пустым паролем и тесты падают;
 - переменные `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_PATH`, `DEPLOY_ENV_FILE`,
   `DEPLOY_SSH_PRIVATE_KEY`, `DEPLOY_KNOWN_HOSTS`;
-- deploy/verify/rollback закреплены на docker-раннере тегом `lab5-python`;
+- deploy/verify/rollback закреплены на docker-раннере тегом `lab7-runner`;
 - на сервере установлен `release-tool` — pipeline передаёт только тег релиза,
   а пути, env-файл и `BASE_URL` разрешаются на самом сервере.
 

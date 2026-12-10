@@ -74,11 +74,27 @@
     insertafter: '^\[runners\.docker\]'
   register: runner_dns_cfg
 
+# Тег раннера в конфиге. Раньше тег задавался только при регистрации
+# (--tag-list) и потом жил сам по себе: поменять его в переменных было
+# недостаточно — .gitlab-ci.yml ставил jobs с новым тегом, а раннер продолжал
+# слушать старый, и jobs висели в pending. Теперь состояние приводится к
+# переменной runner_tag при каждом прогоне роли.
+- name: Set runner tags
+  ansible.builtin.lineinfile:
+    path: /etc/gitlab-runner/config.toml
+    regexp: '^\s*tag_list\s*='
+    line: '  tag_list = "{{ runner_tag }}"'
+    # ВАЖНО: тег обязан быть в секции [[runners]], а не внутри
+    # [runners.docker] — иначе раннер стартует без тегов (проверено:
+    # в GitLab API tag_list приходил пустым). Ставим сразу после url.
+    insertafter: '^\s*url\s*='
+  register: runner_tag_cfg
+
 - name: Restart runner to apply config changes
   ansible.builtin.systemd:
     name: gitlab-runner
     state: restarted
-  when: runner_concurrent_cfg.changed or runner_pull_policy_cfg.changed or runner_dns_cfg.changed
+  when: runner_concurrent_cfg.changed or runner_pull_policy_cfg.changed or runner_dns_cfg.changed or runner_tag_cfg.changed
 
 - name: Ensure runner service is enabled and running
   ansible.builtin.systemd:

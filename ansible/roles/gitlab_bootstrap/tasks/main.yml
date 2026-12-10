@@ -1,6 +1,6 @@
 ---
 # Одноразовый bootstrap нового GitLab: root-пароль, проект `diary`, PAT,
-# и project-runner с тегом lab5-python. Кодифицирует то, что раньше делалось
+# и project-runner с тегом lab7-runner. Кодифицирует то, что раньше делалось
 # руками через rails/API.
 - name: Install bootstrap ruby script
   ansible.builtin.copy:

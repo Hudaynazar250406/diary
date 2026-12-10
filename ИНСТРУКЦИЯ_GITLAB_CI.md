@@ -8,7 +8,7 @@
 - Локальный registry: `localhost:5050` (контейнер `registry`, образ `registry:2`,
   volume `registry_data`; запуск: `docker start registry`)
 - Ветка CI: `chore/local-gitlab-ci`
-- Runner tags: `lab5-python`, `lab5-docker`
+- Runner tags: `lab7-runner`, `lab5-docker`
 
 Начальный пароль пользователя `root` хранится только внутри Docker volume:
 
@@ -38,7 +38,7 @@ docker logs -f gitlab-runner-python
 docker logs -f gitlab-runner-docker
 ```
 
-- `lab5-python` использует Docker executor и Python-образы.
+- `lab7-runner` использует Docker executor и Python-образы.
 - `lab5-docker` использует Shell executor, Docker CLI, Compose, Buildx, Make и Python.
 - Runner-ы привязаны к приватному проекту `root/diary` и выполняют только tagged jobs.
 
@@ -77,7 +77,7 @@ git push gitlab chore/local-gitlab-ci
 
 Все jobs-проверки запускаются через Docker-in-Docker: job-контейнер подключается к
 собственному `local/dind:28` daemon через `DOCKER_HOST`, без host Docker socket.
-Runner `lab5-python` должен использовать Docker executor с `privileged = true`.
+Runner `lab7-runner` должен использовать Docker executor с `privileged = true`.
 Специализированные анализаторы Gitleaks и Trivy запускаются как отдельные
 контейнеры внутри этого DinD daemon.
 
