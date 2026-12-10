@@ -101,15 +101,24 @@
 
 ## ЛР7 — Управление конфигурацией
 
+Ветка `feature/lab7-multi-vm`: четыре VM (GitLab, registry, runner, preprod),
+Ansible для ОС и деплоя, Terraform для создания VM.
+
 | Пункт | Где | Статус |
 |---|---|---|
-| 1–4. Ansible, узлы, группы, подготовка машины, пользователи, SSH, пакеты, Docker, каталоги, права, firewall | `ansible/` (ветка `feature/lab7-configuration`) | ✅ |
-| 5–6. Шаблоны, ≥2 окружения | `templates/*.j2`, inventory `dev`/`preproduction` | ✅ |
-| 7–8. Идемпотентность, восстановление параметра | роли и handlers; проверяется прогоном | ⚠️ |
-| 9. Секреты не в репозитории | `.env.deploy.example` без значений | ✅ |
-| 10. Проверка доступности после настройки | роль `smoke_check` | ✅ |
-| 11. Инфраструктурная автоматизация в pipeline | `scripts/ansible_check.py` в job, отдельной стадии нет | ⚠️ |
-| 12–13. Требования к IaC и защита ролей | `ansible/README.md`, `CODEOWNERS` | ✅ |
+| 1. Средство управления конфигурацией | `ansible/` (10 ролей), Terraform для VM | ✅ |
+| 2. Узлы и 4 уровня параметров | `group_vars/all.yml`, `inventory/<env>/group_vars`, `hosts.yml`, Vault | ✅ |
+| 3. Подготовка чистой машины | `site.yml`; проверено на чистой Ubuntu 24.04 (`changed=9` → рабочий стенд) | ✅ |
+| 4. Пользователи, SSH, пакеты, Docker, каталоги, права, firewall, сервисы | роли `users`, `ssh`, `docker`, `studenttrack`, `firewall` | ✅ |
+| 5. Шаблоны конфигураций | 5 Jinja2-шаблонов в `roles/*/templates` | ✅ |
+| 6. ≥2 окружения | `inventory/dev`, `inventory/preproduction` | ✅ |
+| 7. Повторный запуск без изменений | второй и третий прогон: `changed=0` | ✅ |
+| 8. Восстановление после ручного изменения | 3 параметра изменены вручную → `changed=4` → восстановлены | ✅ |
+| 9. Секреты не в репозитории | Ansible Vault (AES256), `.env.deploy.example` без значений, gitleaks | ✅ |
+| 10. Проверка доступности после настройки | роль `smoke_check` (`/health`), `scripts/release_smoke.sh` | ✅ |
+| 11. Инфраструктура в pipeline/CD | job'ы `infra-check`, `terraform-check`, `ansible-deploy` | ✅ |
+| 12. Требования к IaC | `ansible/README.md`, `scripts/ansible_check.py`, `scripts/check_critical_files.sh` | ✅ |
+| 13. Защита критических ролей и секретов | `CODEOWNERS` + блокирующий `critical-files-approval`, protected `main` | ✅ |
 
 ## ЛР8 — Наблюдаемость
 

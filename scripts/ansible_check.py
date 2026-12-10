@@ -9,6 +9,7 @@ ANSIBLE = ROOT / "ansible"
 ROLE_NAMES = (
     "common",
     "users",
+    "ssh",
     "docker",
     "firewall",
     "studenttrack",

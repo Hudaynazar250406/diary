@@ -36,6 +36,11 @@ studenttrack_required_packages:
   # понимает) и падает с "invalid operator … found A".
   - acl
 
+# --- SSH (роль ssh) ---
+# Парольный вход выключен: доступ только по ключу deploy-пользователя.
+# Включать true только на стенде, где ключ ещё не разложен.
+ssh_password_authentication: false
+
 # --- GitLab (control plane) ---
 gitlab_host: "192.168.56.20"
 gitlab_external_url: "http://192.168.56.20:8929"

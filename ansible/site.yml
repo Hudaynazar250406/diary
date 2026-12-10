@@ -18,6 +18,7 @@
   roles:
     - role: common
     - role: users
+    - role: ssh
     - role: docker
     - role: gitlab
 
@@ -29,6 +30,7 @@
   roles:
     - role: common
     - role: users
+    - role: ssh
     - role: docker
     - role: registry
 
@@ -40,6 +42,7 @@
   roles:
     - role: common
     - role: users
+    - role: ssh
     - role: docker
     - role: runner
 
@@ -51,6 +54,7 @@
   roles:
     - role: common
     - role: users
+    - role: ssh
     - role: docker
     - role: firewall
     - role: studenttrack
