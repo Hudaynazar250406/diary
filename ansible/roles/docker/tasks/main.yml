@@ -155,11 +155,25 @@
     append: true
     state: present
 
-- name: Enable and start Docker service
+# Явный запуск Docker: установить — не значит запустить. Ansible включает
+# автозапуск (enabled) и стартует службу (started). Без этого шага после
+# установки docker --version работал бы, а `docker ps` — нет.
+- name: Start Docker service and enable it at boot
   ansible.builtin.service:
     name: docker
     enabled: true
     state: started
+
+# Факт запуска — чтобы на защите было видно «active», а не «настроено».
+- name: Read Docker service state
+  ansible.builtin.command:
+    cmd: systemctl is-active docker
+  register: docker_service_state
+  changed_when: false
+
+- name: Show Docker service state
+  ansible.builtin.debug:
+    msg: "docker service is-active: {{ docker_service_state.stdout }}"
 
 # Факт установки — чтобы прогон не был «зелёным» вхолостую.
 - name: Read installed Docker version
