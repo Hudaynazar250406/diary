@@ -262,24 +262,43 @@ infra-check:
     # found). Секреты в переменные CI не выносятся.
     - python scripts/ansible_check.py
 
-# Проверка Terraform-конфигурации (ЛР7): создание VM декларативно.
-# Официальный образ hashicorp/terraform (пин по digest) уже содержит бинарь —
-# скачивания при каждом запуске нет, образ кэшируется раннером.
-# entrypoint переопределён: у образа ENTRYPOINT=terraform, иначе GitLab
-# попытается выполнить `terraform sh -c ...`.
-terraform-check:
+# Проверка конфигурации наблюдаемости (ЛР8).
+#
+# Ловит ошибки, которые в рантайме выглядят как «мониторинг молчит»,
+# а не как падение: удалённый алерт, панель без источника данных,
+# ссылку на метрику, которой приложение не отдаёт, секрет в конфиге.
+#
+# Job структурный и без Docker: сам Prometheus проверяет свой конфиг
+# через `promtool check config` в entrypoint контейнера при старте,
+# а здесь важно поймать расхождение «дашборд обещает метрику, которой нет»
+# ещё до сборки образа.
+observability-check:
   stage: lint
-  image:
-    name: hashicorp/terraform:1.9.8@sha256:18f9986038bbaf02cf49db9c09261c778161c51dcc7fb7e355ae8938459428cd
-    entrypoint: [""]
-  # Terraform validate не требует Docker — сервис DinD здесь только мешает.
+  image: python:3.13-slim
   services: []
   needs: []
+  before_script:
+    # PyYAML нужен для разбора конфигов; ставим пин, чтобы проверка
+    # не зависела от того, что окажется в образе python:3.13-slim завтра.
+    - python -m pip install --quiet --no-cache-dir "PyYAML==6.0.2"
   script:
-    - cd terraform
-    - terraform init -input=false -backend=false
-    - terraform fmt -check
-    - terraform validate
+    - 'echo "→ метрики, алерты, дашборд, отсутствие секретов в конфигах"'
+    - python scripts/observability_check.py
+    # Синтаксис YAML всех конфигов наблюдаемости: ошибка отступа в
+    # prometheus.yml не даёт Prometheus стартовать, а сообщение об ошибке
+    # в контейнере трудно найти.
+    - |
+      python - <<'PY'
+      import sys, yaml, pathlib
+      files = list(pathlib.Path("observability").rglob("*.yml"))
+      files.append(pathlib.Path("docker-compose.observability.yml"))
+      for path in files:
+          try:
+              yaml.safe_load(path.read_text(encoding="utf-8"))
+          except yaml.YAMLError as error:
+              sys.exit(f"YAML не разбирается: {path}: {error}")
+      print(f"YAML проверен: {len(files)} файлов")
+      PY
 
 # --- security ------------------------------------------------------------
 

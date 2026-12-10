@@ -1,0 +1,132 @@
+# Правила алертов StudentTrack (ЛР8, требование 8).
+#
+# Принцип: каждый алерт соответствует конкретному сценарию отказа из задания
+# на защиту. Алерт без соответствующего сценария — шум, который приводит
+# к тому, что настоящие уведомления начинают игнорировать.
+groups:
+  - name: studenttrack-availability
+    rules:
+      # Сценарий: контейнер остановлен / упал / порт недоступен.
+      # up == 0 означает, что Prometheus не смог собрать метрики.
+      - alert: StudentTrackDown
+        expr: up{job="studenttrack"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: app
+        annotations:
+          summary: "StudentTrack недоступен"
+          description: >-
+            Prometheus не может собрать метрики с {{ $labels.instance }}
+            уже более минуты. Возможные причины: контейнер остановлен,
+            приложение не слушает порт, сеть между Prometheus и приложением
+            нарушена. Что делать: docs/RUNBOOK_LR8.md, раздел «Приложение недоступно».
+
+      # Сценарий: новую версию выкатили, но она падает на каждом запросе.
+      # Считаем долю 5xx от всех ответов, а не абсолютное число: иначе
+      # на низком трафике алерт молчит, а на высоком шумит.
+      #
+      # ВАЖНО: и числитель, и знаменатель ограничены пользовательскими
+      # эндпоинтами (health-пробы и /metrics исключены).
+      #
+      # Причина: /metrics не попадает в счётчик (иначе сам scrape искажал бы
+      # статистику), поэтому на стенде без пользовательского трафика
+      # единственными запросами остаются пробы /health. Когда БД лежит,
+      # каждая проба даёт 503 — и доля «ошибок» раздувалась до 75-100%
+      # при полном отсутствии реального трафика. Это ложное срабатывание:
+      # недоступность БД уже покрыта StudentTrackDatabaseUnavailable.
+      - alert: StudentTrackHighErrorRate
+        expr: >-
+          (
+            sum(rate(studenttrack_request_errors_total{
+              endpoint!~"health.*|prometheus_metrics"
+            }[5m]))
+            /
+            clamp_min(sum(rate(studenttrack_requests_total{
+              endpoint!~"health.*|prometheus_metrics"
+            }[5m])), 0.001)
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          component: app
+        annotations:
+          summary: "Доля ошибок 5xx выше 5%"
+          description: >-
+            За последние 5 минут {{ $value | humanizePercentage }} запросов
+            пользователей завершились ошибкой сервера (пробы /health не
+            учитываются). Проверьте журналы по уровню ERROR и поля
+            event/request_id.
+
+  - name: studenttrack-performance
+    rules:
+      # Сценарий: превышен лимит памяти / деградация БД / медленный запрос.
+      # p95 по histogram: среднее время ответа скрывает «хвост», из-за
+      # которого пользователи и жалуются.
+      - alert: StudentTrackHighLatency
+        expr: >-
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(studenttrack_request_duration_seconds_bucket[5m]))
+          ) > 1.0
+        for: 5m
+        labels:
+          severity: warning
+          component: app
+        annotations:
+          summary: "p95 времени ответа выше 1 секунды"
+          description: >-
+            95-й перцентиль времени ответа составляет {{ $value | humanizeDuration }}.
+            Проверьте studenttrack_db_up, нагрузку на CPU и медленные запросы.
+
+      # Сценарий: остановлена БД / неверный DSN / БД переполнена.
+      # Отдельный алерт от StudentTrackDown: приложение живо, но
+      # функционально неработоспособно — это другой диагноз и другие действия.
+      - alert: StudentTrackDatabaseUnavailable
+        expr: studenttrack_db_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: database
+        annotations:
+          summary: "Приложение не видит базу данных"
+          description: >-
+            SELECT 1 к PostgreSQL завершается ошибкой. Приложение отдаёт
+            503 на /health. Проверьте контейнер БД и корректность DSN.
+
+  - name: studenttrack-infrastructure
+    rules:
+      # Сценарий: переполнен диск. Ловится заранее, на 85%, а не когда
+      # приложение уже не может писать журналы и WAL.
+      - alert: NodeDiskAlmostFull
+        expr: >-
+          (
+            node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}
+            /
+            node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}
+          ) < 0.15
+        for: 10m
+        labels:
+          severity: warning
+          component: host
+        annotations:
+          summary: "Свободно меньше 15% диска"
+          description: >-
+            На {{ $labels.instance }} осталось {{ $value | humanizePercentage }}
+            свободного места. Проверьте журналы Docker и старые образы.
+
+      # Сценарий: превышен лимит памяти контейнера.
+      - alert: NodeMemoryPressure
+        expr: >-
+          (
+            1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes
+          ) > 0.9
+        for: 5m
+        labels:
+          severity: warning
+          component: host
+        annotations:
+          summary: "Использовано более 90% памяти"
+          description: >-
+            Свободной памяти осталось {{ $value | humanizePercentage }}.
+            При дальнейшем росте начнётся OOM-kill контейнеров.

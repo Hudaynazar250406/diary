@@ -1,0 +1,95 @@
+# Стек наблюдаемости StudentTrack (ЛР8, требования 5–8).
+#
+# Разворачивается отдельно от приложения: приложение живёт на preprod,
+# стек — на отдельной машине, чтобы падение приложения не уносило с собой
+# мониторинг. Иначе при отказе хоста с приложением мы теряем и то,
+# что должно было об этом отказе сообщить.
+#
+# Запуск:
+#   cp .env.observability.example .env.observability   # и заполнить
+#   docker compose --env-file .env.observability \
+#     -f docker-compose.observability.yml up -d
+#
+# Проверка: http://<host>:9090 (Prometheus), http://<host>:3000 (Grafana).
+
+name: studenttrack-observability
+
+services:
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/etc/prometheus/entrypoint.sh"]
+    environment:
+      # Адрес /metrics приложения. На стенде — preprod VM с nginx,
+      # локально — сервис web:5000.
+      STUDENTTRACK_TARGET: ${STUDENTTRACK_TARGET:?Set STUDENTTRACK_TARGET, e.g. 192.168.56.23:8080}
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      # Шаблон монтируется отдельным именем, чтобы entrypoint мог
+      # записать результат в /etc/prometheus/prometheus.yml.
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml.tmpl:ro
+      - ./observability/prometheus/entrypoint.sh:/etc/prometheus/entrypoint.sh:ro
+      - ./observability/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    networks:
+      - observability
+    healthcheck:
+      test: ["CMD", "/bin/promtool", "check", "config", "/etc/prometheus/prometheus.yml"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    restart: unless-stopped
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # Дашборды и источники данных только из провижининга: ручные правки
+      # в интерфейсе не должны расходиться с репозиторием.
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/studenttrack-overview.json
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    networks:
+      - observability
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:3000/api/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    restart: unless-stopped
+    # pid: host и /:/host — чтобы видеть метрики хоста, а не только
+    # собственного контейнера (требование 6: инфраструктурные метрики).
+    pid: host
+    command:
+      - --path.rootfs=/host
+      - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc|rootfs/var/lib/docker/.*)($|/)
+    volumes:
+      - /:/host:ro,rslave
+    networks:
+      - observability
+    # Порт наружу не публикуется: node-exporter не имеет аутентификации,
+    # а данные нужны только Prometheus внутри сети стека.
+
+networks:
+  observability:
+    driver: bridge
+
+volumes:
+  prometheus_data:
+  grafana_data:
