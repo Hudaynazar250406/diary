@@ -46,14 +46,24 @@ studenttrack_required_packages:
 docker_apt_repository_url: "https://download.docker.com/linux/ubuntu"
 docker_apt_keyring: "/etc/apt/keyrings/docker.asc"
 # Кодовое имя выпуска Ubuntu для официального репозитория Docker.
-# По умолчанию — факт с целевой машины (noble, jammy, …). Переопределяется,
-# если для нового релиза Ubuntu официального репозитория ещё нет:
-#   docker_apt_suite: noble
-docker_apt_suite: "{{ ansible_facts['distribution_release'] }}"
-# Если для этого релиза Ubuntu официального suite в repo.docker.com ещё нет
-# (например, 26.04 «resolute» официально не поддержан), роль автоматически
-# переключается на этот suite и предупреждает об этом.
+#
+# Официальный repo.docker.com поддерживает не все выпуски Ubuntu. Для
+# выпусков, которых там нет (26.04 «resolute» — текущий стенд), apt вернёт
+# 404 на InRelease, и роль уйдёт в rescue. Чтобы не тратить на это прогон,
+# suite выбирается из списка поддерживаемых: если факт с машины в него не
+# входит, сразу берётся docker_apt_suite_fallback.
+#
+# Список поддерживаемых suite обновляется по мере выхода релизов Docker;
+# проверка: https://download.docker.com/linux/ubuntu/dists/
+docker_apt_supported_suites:
+  - noble
+  - jammy
+  - focal
 docker_apt_suite_fallback: noble
+docker_apt_suite: >-
+  {{ ansible_facts['distribution_release']
+     if ansible_facts['distribution_release'] in docker_apt_supported_suites
+     else docker_apt_suite_fallback }}
 docker_packages:
   - docker-ce
   - docker-ce-cli

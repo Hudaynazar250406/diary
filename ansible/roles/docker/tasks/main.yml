@@ -79,12 +79,19 @@
       Architectures: {{ ansible_facts['architecture'] | replace('x86_64', 'amd64') | replace('aarch64', 'arm64') }}
       Signed-By: {{ docker_apt_keyring }}
 
-# Обновление кэша с повторами: это убирает и "No package matching 'docker-ce'",
-# и ручной `apt-get update` перед прогоном.
+# Принудительное обновление кэша ПОСЛЕ записи docker.sources.
+#
+# Здесь принципиально нет cache_valid_time. С ним apt считает кэш свежим
+# (его обновила задача Install prerequisites за секунду до этого) и
+# `apt-get update` не выполняется — новый docker.sources не читается,
+# и установка падает с "No package matching 'docker-ce' is available",
+# хотя `apt-get update` руками этот же пакет находит. Симптом коварный:
+# задача показывает "ok", а не "changed", и выглядит как «кэш в порядке».
 - name: Update apt cache for the Docker repository
   ansible.builtin.apt:
     update_cache: true
-    cache_valid_time: 3600
+    update_cache_retries: 5
+    update_cache_retry_max_delay: 10
   register: apt_update
   until: apt_update is success
   retries: 5
@@ -92,13 +99,21 @@
 
 # Установка с block/rescue: если для текущего релиза Ubuntu официального suite
 # нет (apt вернёт 404 на InRelease), переключаемся на fallback-suite.
+#
+# ВАЖНО: здесь НЕТ cache_valid_time. Он был и ломал установку: apt считает
+# кэш свежим (обновлён минуту назад для СТАРОГО списка источников) и не
+# перечитывает списки после записи docker.sources. В результате
+# "No package matching 'docker-ce' is available", хотя `apt-get update`
+# руками этот же пакет находит. Поэтому кэш обновляется принудительно.
 - name: Install Docker Engine, Buildx and Compose plugin
   block:
     - name: Install Docker packages (native suite)
       ansible.builtin.apt:
         name: "{{ docker_packages }}"
         state: "{{ docker_packages_state }}"
-        cache_valid_time: 3600
+        update_cache: true
+        update_cache_retries: 5
+        update_cache_retry_max_delay: 10
 
   rescue:
     - name: Switch Docker repository to a supported Ubuntu suite
@@ -128,7 +143,9 @@
       ansible.builtin.apt:
         name: "{{ docker_packages }}"
         state: "{{ docker_packages_state }}"
-        cache_valid_time: 3600
+        update_cache: true
+        update_cache_retries: 5
+        update_cache_retry_max_delay: 10
 
 # --- настройка демона -------------------------------------------------------
 - name: Configure Docker daemon (insecure registry for self-signed TLS)
