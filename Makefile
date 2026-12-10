@@ -1,6 +1,6 @@
-.PHONY: setup run test quality format-check sast deps-check audit health verify coverage mutation
-.PHONY: migrate backup restore up down dev-db container-check release-checks validate-ci ci-vars
-.PHONY: migrate-check backup-check
+.PHONY: setup run test quality format-check sast deps-check audit health verify coverage mutation trust-hosts
+.PHONY: migrate backup restore up down dev-db container-check release-checks validate-ci ci-vars trust-hosts
+.PHONY: migrate-check backup-check trust-hosts
 
 PYTHON ?= python
 # Тесты идут против одной общей тестовой БД PostgreSQL, поэтому параллельные
@@ -122,3 +122,10 @@ ci-vars:
 	@echo "Uploading CI/CD variables from .ci-vars.env..."
 	bash scripts/ci_set_vars.sh
 	@echo "CI variables uploaded."
+
+# Принять SSH host keys стенда в known_hosts (нужно ДО первого прогона Ansible:
+# host_key_checking=True, иначе "Host key verification failed").
+trust-hosts:
+	@echo "Accepting SSH host keys of the lab VMs into known_hosts..."
+	bash scripts/trust_host_keys.sh
+	@echo "Host keys accepted."
