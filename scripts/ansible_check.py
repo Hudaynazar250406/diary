@@ -115,6 +115,7 @@ def main():
 
     _check_inventories()
     _check_playbooks_parse()
+    _check_docker_source()
 
     print("Ansible role contract passed.")
 
@@ -124,8 +125,16 @@ def main():
 # dev — одноплеевая локальная среда (только app), preproduction — multi-VM.
 INVENTORY_GROUPS = {
     "dev": {"app"},
-    "preproduction": {"gitlab", "registry", "runner", "app"},
+    # probe — демонстрационная VM: play в site.yml обращается к группе `probe`,
+    # и без неё прогон молча показывал «skipping: no hosts matched».
+    "preproduction": {"gitlab", "registry", "runner", "app", "probe"},
 }
+
+# Роль docker ставит официальный Docker CE. Пакеты Ubuntu (docker.io,
+# docker-compose-v2) с ним конфликтуют, поэтому их не должно быть ни в одной
+# роли: apt либо падал, либо подменял docker-ce пакетом Ubuntu, и следующий
+# прогон снова его удалял (раскачка на каждом запуске).
+CONFLICTING_DOCKER_PACKAGES = ("docker.io", "docker-compose-v2", "docker-compose")
 
 
 def _files(pattern: str) -> list[Path]:
@@ -139,6 +148,33 @@ def _check_inventories() -> None:
         missing = [g for g in sorted(expected) if f"{g}:" not in text]
         if missing:
             raise SystemExit(f"{hosts.relative_to(ROOT)}: нет групп {', '.join(missing)}")
+
+
+def _check_docker_source() -> None:
+    """Единственный источник Docker — роль docker (официальный Docker CE).
+
+    Проверка ловит регрессию: если кто-то снова добавит docker.io в список
+    пакетов другой роли, apt начнёт ставить пакеты Ubuntu поверх docker-ce.
+    """
+    offenders: list[str] = []
+    # Роль docker сама удаляет пакеты Ubuntu (state: absent) — это её работа.
+    docker_role = ANSIBLE / "roles" / "docker"
+    for path in sorted(ANSIBLE.rglob("*.yml")):
+        if path.name == "secrets.yml" or docker_role in path.parents:
+            continue
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            stripped = line.strip()
+            if stripped.startswith("#"):
+                continue
+            for pkg in CONFLICTING_DOCKER_PACKAGES:
+                # Элемент списка пакетов: "- docker.io" / "- docker-compose-v2"
+                if stripped == f"- {pkg}":
+                    offenders.append(f"{path.relative_to(ROOT)}:{lineno}: {stripped}")
+    if offenders:
+        raise SystemExit(
+            "Пакеты Ubuntu-сборки Docker разрешены только в роли docker "
+            "(удаление). Найдено:\n  " + "\n  ".join(offenders)
+        )
 
 
 def _check_playbooks_parse() -> None:

@@ -1,14 +1,18 @@
 ---
 # GitLab Runner (docker executor) на отдельной VM.
+# Docker на runner ставит роль `docker` (официальный Docker CE из
+# repo.docker.com). Здесь только то, что нужно самому gitlab-runner.
+# Раньше в этом списке были docker.io и docker-compose-v2 — они конфликтуют
+# с docker-ce, и apt либо падал, либо подменял официальные пакеты пакетами
+# Ubuntu (роль docker их затем снова удаляла — раскачка при каждом прогоне).
 - name: Install prerequisites
   ansible.builtin.apt:
     name:
       - ca-certificates
       - curl
-      - docker.io
-      - docker-compose-v2
     state: present
     update_cache: true
+    cache_valid_time: 3600
 
 - name: Add GitLab Runner repository
   ansible.builtin.shell: |

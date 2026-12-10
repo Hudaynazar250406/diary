@@ -12,7 +12,7 @@ Playbook разделён на шесть переиспользуемых ро�
 |---|---|
 | `common` | базовые пакеты и общие предпосылки узла |
 | `users` | системная группа и пользователь без интерактивного shell |
-| `docker` | Docker group, включение и запуск Docker service |
+| `docker` | установка **официального** Docker CE из repo.docker.com (`docker-ce`, `containerd.io`, `docker-compose-plugin`), удаление конфликтующих пакетов Ubuntu, `daemon.json`, Docker group, запуск службы и проверка, что демон отвечает на сокете |
 | `firewall` | разрешение только SSH и application port; ошибки не скрываются |
 | `studenttrack` | каталог приложения, Compose/env-шаблоны, валидация и управляемый запуск |
 | `smoke_check` | проверка `/health` с retry |
@@ -100,7 +100,8 @@ make ansible-check
 2. Показать `ansible/site.yml`: порядок `common → users → docker → firewall → studenttrack → smoke_check`.
 3. Выполнить `terraform apply` — автоматическое создание рабочей VM (клон + настройка).
 4. На созданной VM показать системного пользователя, отсутствие shell и права `/opt/studenttrack`.
-5. Показать установленные Docker/Compose и отсутствие открытого порта PostgreSQL.
+5. Показать установленные Docker/Compose: `docker --version`, `docker compose version`,
+   `systemctl is-active docker` → `active`, `docker info` → демон отвечает.
 6. Повторить `terraform apply`/Ansible — идемпотентность (`changed=0`).
 7. Вручную изменить управляемый параметр и повторным запуском показать восстановление.
 8. Включить firewall-флаг и показать разрешённые только SSH и application port.
@@ -109,9 +110,13 @@ make ansible-check
 
 ## 4. Проверка (фактические результаты)
 
-- **Terraform**: `terraform apply` создал `preprod-tf` @ `192.168.56.12` за 3м19с;
-  проверено — Docker, 0 контейнеров, registry=200, passwordless sudo.
-- **Ansible deploy** на созданную Terraform VM: `ok=14 changed=8 failed=0`;
-  3 контейнера healthy, `/version` = `release-18`, `/health` = ok.
+- **Docker (роль `docker`)**: на «голой» Ubuntu один прогон плейбука без ручных
+  шагов ставит Docker CE 29.10.1 + Compose 5.8.1; `systemctl is-active docker` →
+  `active`, `docker info` отвечает. Раньше первый прогон падал на
+  `No package matching 'docker-ce'` (не успевал apt-кэш) — добавлены
+  `retries/until` на `apt update` и загрузку ключа, плюс fallback на suite `noble`,
+  если для релиза Ubuntu официального репозитория ещё нет.
+- **Ansible deploy** на preprod: `ok=20 changed=4 failed=0`;
+  4 контейнера healthy, `/version` = `release-29`, `/health` = ok.
 - **Идемпотентность** (provision-only): `changed=0`.
-- **CI**: `infra-check` и `terraform-check` — успешно (пайплайн зелёный).
+- **CI**: `infra-check` и `ansible-deploy` — успешно (пайплайн #48 зелёный).

@@ -175,6 +175,25 @@
   ansible.builtin.debug:
     msg: "docker service is-active: {{ docker_service_state.stdout }}"
 
+# Служба active ≠ демон отвечает. `docker info` реально ходит в сокет
+# /var/run/docker.sock, поэтому это единственная честная проверка, что Docker
+# работает: при сломанном daemon.json или непринятом insecure-registry
+# systemctl всё равно показывает active, а любой `docker` возвращает
+# "Cannot connect to the Docker daemon".
+- name: Check that the Docker daemon answers on its socket
+  ansible.builtin.command:
+    # --format не нужен: важен сам факт ответа демона, а не вывод.
+    cmd: docker info
+  register: docker_info
+  changed_when: false
+  retries: 5
+  delay: 5
+  until: docker_info is success
+
+- name: Show Docker daemon server version
+  ansible.builtin.debug:
+    msg: "docker daemon отвечает: {{ docker_info.stdout_lines | select('match', '^ Server Version') | first | default('Server Version: n/a') }}"
+
 # Факт установки — чтобы прогон не был «зелёным» вхолостую.
 - name: Read installed Docker version
   ansible.builtin.command:
