@@ -1,6 +1,0 @@
-# Пример переменных Terraform (скопируйте в terraform.tfvars)
-source_vm  = "app-server"
-vm_name    = "preprod-tf"
-static_ip  = "192.168.56.12"
-nat_port   = 2227
-ssh_key    = "C:/Users/User/.ssh/studenttrack-preprod/ci_deploy_ed25519"

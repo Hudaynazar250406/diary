@@ -145,8 +145,8 @@ container-check 358 → 847 с), пайплайн не ускоряется. П�
 с 25 потоками, плюс полный мониторинг (prometheus, alertmanager,
 gitlab/postgres/redis-exporter). Свободной памяти оставалось < 1.5 ГБ.
 *Сделано:*
-- VM `lab7-gitlab` → **8 ГБ / 4 vCPU** (`terraform/main.tf`, `create_vm.ps1`
-  получил параметр `-CpuCount`);
+- VM `lab7-gitlab` → **8 ГБ / 4 vCPU** (задаётся при создании VM:
+  `scripts/vbox/create_vm.ps1 -MemoryMb 8192 -CpuCount 4`);
 - в `ansible/roles/gitlab/templates/docker-compose.gitlab.yml.j2` задано
   `puma['worker_processes']=2`, `puma['min/max_threads']=2/4`,
   `sidekiq['concurrency']=4`, `prometheus_monitoring['enable']=false`;

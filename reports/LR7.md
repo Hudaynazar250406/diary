@@ -1,117 +1,110 @@
-# Лабораторная работа №7 — Управление конфигурацией и воспроизводимая инфраструктура
+# Лабораторная работа №7 — Управление конфигурацией
+
+Ветка реализации: `feature/lab7-multi-vm`.
 
 ## 1. Что сделано
 
-Ветка реализации: `feature/lab7-configuration`.
-
 ### 1.1 Ansible — управление конфигурацией
 
-Playbook разделён на шесть переиспользуемых ролей:
+Playbook разделён на **10 переиспользуемых ролей** и **4 play** по группам хостов:
 
-| Роль | Ответственность |
-|---|---|
-| `common` | базовые пакеты и общие предпосылки узла |
-| `users` | системная группа и пользователь без интерактивного shell |
-| `docker` | Docker group, включение и запуск Docker service |
-| `firewall` | разрешение только SSH и application port; ошибки не скрываются |
-| `studenttrack` | каталог приложения, Compose/env-шаблоны, валидация и управляемый запуск |
-| `smoke_check` | проверка `/health` с retry |
+| Play | Хосты | Роли |
+|---|---|---|
+| GitLab (control plane) | `gitlab` | `common → users → docker → gitlab` |
+| Registry | `registry` | `common → users → docker → registry` |
+| Runner | `runner` | `common → users → docker → runner` |
+| Preprod (цель CD) | `app` | `common → users → docker → firewall → studenttrack → smoke_check` |
 
-Роли подключены в `ansible/site.yml` в явном порядке: `common → users → docker → firewall → studenttrack → smoke_check`.
+Плюс отдельный `bootstrap.yml` с ролью `gitlab_bootstrap` — создаёт проект и
+токены при первичной настройке GitLab (не входит в `site.yml` осознанно).
 
-В репозитории также есть:
+В репозитории:
 
-- inventory для `dev` и `preproduction` (разделение параметров по окружениям);
-- общие и окруженческие переменные без секретов;
-- Jinja-шаблоны Compose и `.env.deploy.example`;
-- явные флаги `studenttrack_deploy`, `studenttrack_run_smoke`, `studenttrack_manage_firewall`;
-- `ansible/collections/requirements.yml` с `community.general`;
-- секреты только в Ansible Vault (`ansible/group_vars/secrets.yml` зашифрован); `.env.deploy` создаётся из Vault/защищённой переменной;
-- защита `/ansible/` и `/terraform/` через `CODEOWNERS`.
+- inventory `dev` и `preproduction` (разделение параметров по окружениям);
+- общие и окруженческие переменные **без секретов** (`group_vars/all.yml`, `inventory/<env>/group_vars/*`);
+- секреты только в Ansible Vault (`ansible/group_vars/secrets.yml` зашифрован);
+- Jinja-шаблоны и флаги `studenttrack_deploy`, `studenttrack_run_smoke`, `studenttrack_manage_firewall`;
+- коллекция `community.general` (`ansible/collections/requirements.yml`).
 
-### 1.2 Terraform — воспроизводимая инфраструктура
+### 1.2 Виртуальные машины
 
-Terraform создаёт рабочую VM в VirtualBox **полностью автоматически**: `terraform apply`
-клонирует базовую VM (`app-server`) и сам настраивает её — netplan, hostname,
-passwordless sudo, очистку унаследованного релиза. Ручных шагов нет.
+4 VM в VirtualBox (host-only `192.168.56.0/24`):
 
-- `terraform/main.tf` — ресурс `terraform_data` + `local-exec`, вызывающий `create_vm.ps1`
-  через `pwsh` (PowerShell 7);
-- `terraform/create_vm.ps1` — клонирование и настройка VM; идемпотентен (повторный
-  запуск использует уже созданную VM);
-- `terraform/variables.tf`, `outputs.tf` (вывод `vm_ip`), `README.md`;
-- провайдер `terra-farm/virtualbox` (единственная версия — alpha) несовместим с
-  VirtualBox 7.2, поэтому используется `local-exec` + `VBoxManage`.
+| VM | IP | Роль |
+|---|---|---|
+| `lab7-gitlab` | 192.168.56.20 | GitLab CE + встроенный registry |
+| `lab7-runner` | 192.168.56.21 | GitLab Runner (docker executor) |
+| `lab7-registry` | 192.168.56.22 | `registry:2` (TLS + htpasswd) |
+| `lab7-preprod` | 192.168.56.23 | цель CD (blue-green) |
 
-Разделение ответственности: **Terraform создаёт VM → Ansible настраивает ОС и
-разворачивает приложение**.
+VM создаются скриптом `scripts/vbox/create_vm.ps1` (клон «золотой базы»
+`lab7-golden`, настройка netplan/hostname/sudo через `VBoxManage`).
+**Terraform в ЛР7 не используется** — см. раздел 5.
 
 ### 1.3 Непрерывная интеграция
 
 | Job | Что делает |
 |---|---|
-| `infra-check` | статическая проверка контракта Ansible-ролей (`scripts/ansible_check.py`) |
-| `terraform-check` | `terraform fmt -check` + `terraform validate` (образ `hashicorp/terraform`) |
-| `ansible-deploy` (stage deploy) | `ansible-playbook` против preproduction: provision → deploy → smoke; автоматически по тегу `release-*`, вручную на `main`; `resource_group` |
+| `infra-check` | статическая проверка контракта Ansible (`scripts/ansible_check.py`): роли подключены, секретов нет, лишние порты не публикуются |
+| `ansible-deploy` | по тегу `release-*`: провижининг + деплой + smoke на preprod (`--limit app`) |
 
 ## 2. Как запускать
 
-Установить коллекцию и проверить синтаксис:
+Создать VM (если их нет):
+
+```powershell
+cd C:\Users\User\Desktop\DEVOPS\diary
+pwsh scripts/vbox/create_vm.ps1 -TargetVm lab7-gitlab  -StaticIp 192.168.56.20 -NatPort 2230 -MemoryMb 8192 -CpuCount 4
+pwsh scripts/vbox/create_vm.ps1 -TargetVm lab7-runner  -StaticIp 192.168.56.21 -NatPort 2232 -MemoryMb 6144 -CpuCount 4
+pwsh scripts/vbox/create_vm.ps1 -TargetVm lab7-registry -StaticIp 192.168.56.22 -NatPort 2231 -MemoryMb 1024 -CpuCount 1
+pwsh scripts/vbox/create_vm.ps1 -TargetVm lab7-preprod -StaticIp 192.168.56.23 -NatPort 2233 -MemoryMb 1024 -CpuCount 1
+```
+
+Настроить (в WSL/Linux):
 
 ```bash
 ansible-galaxy collection install -r ansible/collections/requirements.yml
-ansible-playbook -i ansible/inventory/dev ansible/site.yml --syntax-check
+ansible-playbook -i ansible/inventory/preproduction ansible/site.yml \
+  --vault-password-file ansible/.vault_pass
 ```
 
-Применить к реальному pre-production узлу:
+Деплой приложения:
 
 ```bash
-ansible-playbook \
-  -i ansible/inventory/preproduction \
-  ansible/site.yml \
-  --vault-password-file ~/.studenttrack_vault_pass \
-  --extra-vars "studenttrack_deploy=true studenttrack_run_smoke=true"
+ansible-playbook -i ansible/inventory/preproduction ansible/site.yml \
+  --limit app \
+  --vault-password-file ansible/.vault_pass \
+  --extra-vars "studenttrack_deploy=true studenttrack_run_smoke=true studenttrack_image_tag=release-18 studenttrack_app_version=release-18"
 ```
 
-Создать инфраструктуру через Terraform:
-
-```bash
-cd terraform
-terraform init
-terraform fmt -check
-terraform validate
-terraform apply      # создаёт VM автоматически
-terraform destroy    # удаляет VM
-```
-
-Проверки репозитория:
-
-```bash
-python scripts/ansible_check.py
-make ansible-check
-```
-
-Повторный запуск Ansible должен показывать `changed=0` для уже приведённых к
-состоянию задач.
+Повторный запуск должен быть идемпотентным: `changed=0`.
 
 ## 3. Что показать на защите
 
-1. Показать шесть ролей и объяснить границы ответственности каждой.
-2. Показать `ansible/site.yml`: порядок `common → users → docker → firewall → studenttrack → smoke_check`.
-3. Выполнить `terraform apply` — автоматическое создание рабочей VM (клон + настройка).
-4. На созданной VM показать системного пользователя, отсутствие shell и права `/opt/studenttrack`.
-5. Показать установленные Docker/Compose и отсутствие открытого порта PostgreSQL.
-6. Повторить `terraform apply`/Ansible — идемпотентность (`changed=0`).
+1. Показать 4 play и 10 ролей, объяснить границы ответственности.
+2. Показать `ansible/site.yml` и порядок ролей.
+3. Показать `scripts/vbox/create_vm.ps1` — создание VM скриптом.
+4. На VM показать системного пользователя `studenttrack` (nologin) и права `/opt/studenttrack`.
+5. Показать Docker/Compose и отсутствие опубликованного порта PostgreSQL.
+6. Повторить Ansible — идемпотентность (`changed=0`).
 7. Вручную изменить управляемый параметр и повторным запуском показать восстановление.
 8. Включить firewall-флаг и показать разрешённые только SSH и application port.
-9. Показать, что секреты находятся только в Vault, а не в Git.
-10. Показать CI-jobs `infra-check`, `terraform-check`, `ansible-deploy` и `CODEOWNERS`.
+9. Показать, что секреты только в Vault, а не в Git.
+10. Показать CI-jobs `infra-check`, `ansible-deploy` и `CODEOWNERS`.
 
 ## 4. Проверка (фактические результаты)
 
-- **Terraform**: `terraform apply` создал `preprod-tf` @ `192.168.56.12` за 3м19с;
-  проверено — Docker, 0 контейнеров, registry=200, passwordless sudo.
-- **Ansible deploy** на созданную Terraform VM: `ok=14 changed=8 failed=0`;
-  3 контейнера healthy, `/version` = `release-18`, `/health` = ok.
-- **Идемпотентность** (provision-only): `changed=0`.
-- **CI**: `infra-check` и `terraform-check` — успешно (пайплайн зелёный).
+- Пайплайн на стенде: зелёный (**#48**, тег `release-29`, коммит `5f18f12`).
+- Ansible deploy в CI (`--limit app`, `studenttrack_deploy=true`):
+  `preprod-vm : ok=20 changed=4 unreachable=0 failed=0 skipped=5`.
+- `/health` → `{"status":"ok"}`, `/version` → тег релиза.
+- 3 контейнера на preprod — `healthy`; blue-green переключён.
+
+## 5. Почему в проекте нет Terraform
+
+Единственный VirtualBox-провайдер (`terra-farm/virtualbox`) — alpha и
+несовместим с VirtualBox 7.2. Вариант «Terraform + `local-exec` + `VBoxManage`» —
+не IaC, а обёртка над скриптом: нет реального ресурса в state, нет провайдера,
+в CI не запускается. Поэтому Terraform не используется, а VM создаются скриптом.
+IaC-часть ЛР7 реализована на Ansible: декларативные роли, идемпотентность,
+Vault, инвентари и проверка в CI.
