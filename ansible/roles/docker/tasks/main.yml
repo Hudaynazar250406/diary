@@ -1,4 +1,88 @@
 ---
+# Docker Engine из ОФИЦИАЛЬНОГО репозитория Docker.
+#
+# Почему так, а не docker.io из Ubuntu:
+#   * docker.io / docker-compose-v2 — пакеты репозитория Ubuntu. Они рабочие,
+#     но это не официальная установка Docker: версия Engine отстаёт, а
+#     канонический Compose V2 — плагин docker-compose-plugin из repo.docker.com.
+#   * смешивать два источника нельзя: пакеты конфликтуют, apt может оставить
+#     систему в нерабочем состоянии — поэтому сначала удаляем старые.
+#   * так же делает официальная инструкция
+#     https://docs.docker.com/engine/install/ubuntu/
+#
+# Итог: docker-ce, docker-ce-cli, containerd.io, docker-buildx-plugin,
+# docker-compose-plugin (команда `docker compose`).
+#
+# ВНИМАНИЕ: удаление docker.io останавливает контейнеры на этой машине.
+# На работающем стенде применяйте после снимка VM или на чистой машине.
+
+- name: Remove Ubuntu-packaged Docker (conflicts with Docker CE)
+  ansible.builtin.apt:
+    name:
+      - docker.io
+      - docker-compose
+      - docker-compose-v2
+      - docker-doc
+      - docker-buildx
+      - podman-docker
+      - containerd
+      - runc
+    state: absent
+  # Пакетов может не быть — это не ошибка.
+  failed_when: false
+
+- name: Install prerequisites for the Docker APT repository
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create APT keyrings directory
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Download Docker repository signing key
+  ansible.builtin.get_url:
+    url: "{{ docker_apt_repository_url }}/gpg"
+    dest: "{{ docker_apt_keyring }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+# Формат deb822 (.sources) — его использует актуальная инструкция Docker.
+# Suite берётся из фактов (noble/jammy/…); при необходимости переопределяется
+# переменной docker_apt_suite (например, если для нового релиза Ubuntu
+# официального репозитория ещё нет).
+- name: Configure official Docker APT repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/docker.sources
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      Types: deb
+      URIs: {{ docker_apt_repository_url }}
+      Suites: {{ docker_apt_suite }}
+      Components: stable
+      Architectures: {{ ansible_facts['architecture'] | replace('x86_64', 'amd64') | replace('aarch64', 'arm64') }}
+      Signed-By: {{ docker_apt_keyring }}
+  register: docker_repository
+
+- name: Install Docker Engine, Buildx and Compose plugin
+  ansible.builtin.apt:
+    name: "{{ docker_packages }}"
+    state: "{{ docker_packages_state }}"
+    update_cache: "{{ docker_repository.changed }}"
+    cache_valid_time: 3600
+
+# --- конфигурация демона ---------------------------------------------------
 # Docker daemon: доверие self-signed TLS registry (multi-VM ЛР7).
 - name: Configure Docker daemon (insecure registry for self-signed TLS)
   ansible.builtin.copy:
@@ -8,8 +92,8 @@
       {
         "insecure-registries": ["{{ registry_hostname }}:{{ registry_port }}"]
       }
-  # Без перезапуска daemon.json не применяется: пакет docker.io стартует службу
-  # ещё в роли common, а `state: started` ниже на работающей службе ничего не
+  # Без перезапуска daemon.json не применяется: служба стартует ещё при
+  # установке пакета, а `state: started` ниже на работающей службе ничего не
   # делает. Из-за этого `docker login/pull` шли по HTTPS к HTTP-registry и
   # падали с "server gave HTTP response to HTTPS client".
   notify: Restart docker
@@ -36,3 +120,22 @@
     name: docker
     enabled: true
     state: started
+
+# Проверка факта установки — чтобы прогон не был «зелёным» на пустом месте.
+- name: Read installed Docker version
+  ansible.builtin.command:
+    cmd: docker --version
+  register: docker_version
+  changed_when: false
+
+- name: Read installed Docker Compose version
+  ansible.builtin.command:
+    cmd: docker compose version
+  register: docker_compose_version
+  changed_when: false
+
+- name: Show Docker and Compose versions
+  ansible.builtin.debug:
+    msg:
+      - "{{ docker_version.stdout }}"
+      - "{{ docker_compose_version.stdout }}"

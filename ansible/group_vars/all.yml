@@ -28,13 +28,47 @@ studenttrack_nginx_port: 8080
 studenttrack_required_packages:
   - ca-certificates
   - curl
-  - docker.io
-  - docker-compose-v2
   # acl нужен Ansible: при become_user на непривилегированного пользователя он
   # выставляет права на tmp-файлы через setfacl. Без пакета setfacl отсутствует,
   # Ansible уходит на Solaris-синтаксис `chmod A+user:…` (GNU chmod его не
   # понимает) и падает с "invalid operator … found A".
   - acl
+
+# --- Docker Engine: ОФИЦИАЛЬНЫЙ репозиторий Docker --------------------------
+# Раньше ставили docker.io + docker-compose-v2 из репозитория Ubuntu. Это
+# работоспособно, но не соответствует официальной установке Docker:
+#   * docker.io        — сборка Docker от Ubuntu, версия отстаёт от upstream;
+#   * docker-compose-v2 — пакет Ubuntu, а канонический Compose V2 — это плагин
+#     docker-compose-plugin из repo.docker.com (команда `docker compose`).
+# Смешивать источники нельзя (конфликт пакетов), поэтому:
+#   установку пакетов и репозиторий делает роль `docker`,
+#   а здесь только список пакетов и возможность зафиксировать версии.
+docker_apt_repository_url: "https://download.docker.com/linux/ubuntu"
+docker_apt_keyring: "/etc/apt/keyrings/docker.asc"
+# Кодовое имя выпуска Ubuntu для официального репозитория Docker.
+# По умолчанию — факт с целевой машины (noble, jammy, …). Переопределяется,
+# если для нового релиза Ubuntu официального репозитория ещё нет:
+#   docker_apt_suite: noble
+docker_apt_suite: "{{ ansible_facts['distribution_release'] }}"
+# Если для этого релиза Ubuntu официального suite в repo.docker.com ещё нет
+# (например, 26.04 «resolute» официально не поддержан), роль автоматически
+# переключается на этот suite и предупреждает об этом.
+docker_apt_suite_fallback: noble
+docker_packages:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin
+# Для воспроизводимой установки версии можно зафиксировать, например:
+#   docker_packages:
+#     - "docker-ce=5:27.5.1-1~ubuntu.24.04~noble"
+#     - "docker-ce-cli=5:27.5.1-1~ubuntu.24.04~noble"
+#     - "containerd.io=1.7.27-1"
+#     - "docker-buildx-plugin=0.20.0-1~ubuntu.24.04~noble"
+#     - "docker-compose-plugin=2.32.4-1~ubuntu.24.04~noble"
+# и поставить docker_packages_state: present (не latest).
+docker_packages_state: present
 
 # --- SSH (роль ssh) ---
 # Парольный вход выключен: доступ только по ключу deploy-пользователя.
