@@ -87,13 +87,19 @@
     group: "{{ deploy_user }}"
     mode: "0600"
 
-- name: Login to container registry as deploy user
+# Логин обязан выполняться под ТЕМ ЖЕ пользователем, который потом тянет образ.
+# `docker compose up` ниже идёт под studenttrack_user, а креды registry
+# docker хранит в $HOME/.docker/config.json — у каждого пользователя свой.
+# Раньше логин шёл под deploy_user (test), и studenttrack оставался без
+# авторизации: pull падал с "no basic auth credentials". Проявлялось только
+# когда тега образа не было в локальном кэше, то есть на каждом новом релизе.
+- name: Login to container registry as the user that runs compose
   ansible.builtin.command:
     cmd: >
       docker login {{ registry_hostname }}:{{ registry_port }}
       --username {{ registry_user }} --password-stdin
     stdin: "{{ registry_password }}"
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ studenttrack_user }}"
   changed_when: false
   when: registry_password is defined
 
