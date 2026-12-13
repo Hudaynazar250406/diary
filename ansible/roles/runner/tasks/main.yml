@@ -1,0 +1,91 @@
+---
+# GitLab Runner (docker executor) на отдельной VM.
+# Docker на runner ставит роль `docker` (официальный Docker CE из
+# repo.docker.com). Здесь только то, что нужно самому gitlab-runner.
+# Раньше в этом списке были docker.io и docker-compose-v2 — они конфликтуют
+# с docker-ce, и apt либо падал, либо подменял официальные пакеты пакетами
+# Ubuntu (роль docker их затем снова удаляла — раскачка при каждом прогоне).
+- name: Install prerequisites
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Add GitLab Runner repository
+  ansible.builtin.shell: |
+    set -eu
+    curl -fsSL "https://packages.gitlab.com/install/repositories/runner/gitlab-runner/script.deb.sh" | bash
+  args:
+    creates: /etc/apt/sources.list.d/runner_gitlab-runner.list
+
+- name: Install gitlab-runner
+  ansible.builtin.apt:
+    name: gitlab-runner
+    state: present
+    update_cache: true
+
+- name: Read gorunner config to detect existing registration
+  ansible.builtin.slurp:
+    src: /etc/gitlab-runner/config.toml
+  register: runner_config
+  failed_when: false
+
+- name: Register runner (only if no runner is configured)
+  ansible.builtin.command: >
+    gitlab-runner register --non-interactive
+    --url "{{ runner_gitlab_url }}"
+    --token "{{ runner_token }}"
+    --executor docker
+    --docker-image "docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25"
+    --docker-privileged
+    --docker-volumes "/certs/client"
+    --docker-volumes "/cache"
+    --tag-list "{{ runner_tag }}"
+  when: runner_config.content is not defined or '[[runners]]' not in (runner_config.content | b64decode)
+
+# Параметры ниже раньше задавались руками: переменные runner_concurrent и
+# runner_tag были объявлены, но в конфиг не попадали.
+- name: Set runner concurrency
+  ansible.builtin.lineinfile:
+    path: /etc/gitlab-runner/config.toml
+    regexp: '^concurrent\s*='
+    line: "concurrent = {{ runner_concurrent }}"
+  register: runner_concurrent_cfg
+
+# pull_policy=always заставляет каждый job тянуть образ заново — на стенде без
+# стабильного выхода в Docker Hub это главная причина падений.
+- name: Reuse already pulled images between jobs
+  ansible.builtin.lineinfile:
+    path: /etc/gitlab-runner/config.toml
+    regexp: '^\s*pull_policy\s*='
+    line: '  pull_policy = "if-not-present"'
+    insertafter: '^\[runners\.docker\]'
+  register: runner_pull_policy_cfg
+
+# DNS для job- и service-контейнеров (включая DinD). Внутри job демон DinD
+# тянет базовые образы с Docker Hub; когда резолвер публичного DNS (1.1.1.1)
+# из контейнера недоступен, сборка падает на `lookup registry-1.docker.io:
+# i/o timeout`. 10.0.2.3 — DNS-прокси NAT VirtualBox (форвардит через хост),
+# 8.8.8.8 — резерв.
+- name: Set DNS for job and service containers
+  ansible.builtin.lineinfile:
+    path: /etc/gitlab-runner/config.toml
+    regexp: '^\s*dns\s*='
+    line: '    dns = {{ runner_dns | to_json }}'
+    insertafter: '^\[runners\.docker\]'
+  register: runner_dns_cfg
+
+- name: Restart runner to apply config changes
+  ansible.builtin.systemd:
+    name: gitlab-runner
+    state: restarted
+  when: runner_concurrent_cfg.changed or runner_pull_policy_cfg.changed or runner_dns_cfg.changed
+
+- name: Ensure runner service is enabled and running
+  ansible.builtin.systemd:
+    name: gitlab-runner
+    enabled: true
+    state: started

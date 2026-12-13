@@ -1,0 +1,13 @@
+---
+# Одноразовый bootstrap нового GitLab (проект + токены + runner).
+# Запускается ОТДЕЛЬНО от site.yml — только при первичном создании GitLab.
+#
+#   ansible-playbook -i inventory/preproduction bootstrap.yml \
+#     --vault-password-file ~/.studenttrack_vault_pass
+- name: Bootstrap GitLab (project, token, runner)
+  hosts: gitlab
+  become: true
+  vars_files:
+    - group_vars/secrets.yml
+  roles:
+    - role: gitlab_bootstrap

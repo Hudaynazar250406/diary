@@ -1,0 +1,35 @@
+---
+# SSH: единственный канал управления узлом (Ansible, CD, админ).
+# Пароли выключены, root по SSH запрещён — доступ только по ключу deploy-пользователя.
+- name: Install OpenSSH server
+  ansible.builtin.package:
+    name: openssh-server
+    state: present
+
+# Имя файла начинается с 00: в sshd действует ПРАВИЛО ПЕРВОГО СОВПАДЕНИЯ,
+# а cloud-init кладёт 50-cloud-init.conf с "PasswordAuthentication yes".
+# Дроп-ин 99-* проигрывал ему, и парольный вход оставался включённым.
+- name: Harden sshd via drop-in
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/00-studenttrack.conf
+    mode: "0644"
+    content: |
+      # Управляется Ansible (роль ssh). Ручные правки будут перезаписаны.
+      PermitRootLogin no
+      PasswordAuthentication {{ 'yes' if ssh_password_authentication | bool else 'no' }}
+      PubkeyAuthentication yes
+      KbdInteractiveAuthentication no
+      X11Forwarding no
+  notify: Reload ssh
+
+- name: Remove outdated drop-in (renamed to be first)
+  ansible.builtin.file:
+    path: /etc/ssh/sshd_config.d/99-studenttrack.conf
+    state: absent
+  notify: Reload ssh
+
+- name: Ensure ssh service is enabled and running
+  ansible.builtin.service:
+    name: ssh
+    enabled: true
+    state: started

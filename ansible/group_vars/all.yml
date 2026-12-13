@@ -1,0 +1,126 @@
+---
+# Общие переменные multi-VM архитектуры (без секретов).
+#
+# Разделение параметров (требование ЛР7 п.2):
+#   group_vars/all.yml                    — общие для всех узлов и окружений
+#   inventory/<env>/group_vars/app.yml    — окруженческие (dev / preproduction)
+#   inventory/<env>/hosts.yml             — узловые (ansible_host, ansible_user)
+#   group_vars/secrets.yml                — секреты (Ansible Vault)
+#
+# Важно: inventory/<env>/group_vars/* перекрывает переменные группы из
+# inventory-файла, поэтому окруженческие значения задаются ТОЛЬКО там,
+# иначе они молча перетирают инвентарь.
+
+# --- общие для всех хостов (роли common/users/docker) ---
+studenttrack_user: studenttrack
+studenttrack_root: /opt/studenttrack
+# Единственный источник раскладки: этот же файл использует CD (scripts/deploy.sh).
+# Собственного шаблона compose у роли больше нет — иначе Ansible поднимал бы
+# одну раскладку, а CD выкатывал в другую.
+studenttrack_compose_file: deploy/docker-compose.deploy.yml
+# Пользователь, под которым CD (deploy_preproduction) заходит по SSH.
+deploy_user: test
+postgres_user: studenttrack
+postgres_db: studenttrack
+nginx_port: 8080
+# Порт публикации nginx; используется smoke_check и шаблонами env.
+studenttrack_nginx_port: 8080
+studenttrack_required_packages:
+  - ca-certificates
+  - curl
+  # acl нужен Ansible: при become_user на непривилегированного пользователя он
+  # выставляет права на tmp-файлы через setfacl. Без пакета setfacl отсутствует,
+  # Ansible уходит на Solaris-синтаксис `chmod A+user:…` (GNU chmod его не
+  # понимает) и падает с "invalid operator … found A".
+  - acl
+
+# --- Docker Engine: ОФИЦИАЛЬНЫЙ репозиторий Docker --------------------------
+# Раньше ставили docker.io + docker-compose-v2 из репозитория Ubuntu. Это
+# работоспособно, но не соответствует официальной установке Docker:
+#   * docker.io        — сборка Docker от Ubuntu, версия отстаёт от upstream;
+#   * docker-compose-v2 — пакет Ubuntu, а канонический Compose V2 — это плагин
+#     docker-compose-plugin из repo.docker.com (команда `docker compose`).
+# Смешивать источники нельзя (конфликт пакетов), поэтому:
+#   установку пакетов и репозиторий делает роль `docker`,
+#   а здесь только список пакетов и возможность зафиксировать версии.
+docker_apt_repository_url: "https://download.docker.com/linux/ubuntu"
+docker_apt_keyring: "/etc/apt/keyrings/docker.asc"
+# Кодовое имя выпуска Ubuntu для официального репозитория Docker.
+#
+# Официальный repo.docker.com поддерживает не все выпуски Ubuntu. Для
+# выпусков, которых там нет (26.04 «resolute» — текущий стенд), apt вернёт
+# 404 на InRelease, и роль уйдёт в rescue. Чтобы не тратить на это прогон,
+# suite выбирается из списка поддерживаемых: если факт с машины в него не
+# входит, сразу берётся docker_apt_suite_fallback.
+#
+# Список поддерживаемых suite обновляется по мере выхода релизов Docker;
+# проверка: https://download.docker.com/linux/ubuntu/dists/
+docker_apt_supported_suites:
+  - noble
+  - jammy
+  - focal
+docker_apt_suite_fallback: noble
+docker_apt_suite: >-
+  {{ ansible_facts['distribution_release']
+     if ansible_facts['distribution_release'] in docker_apt_supported_suites
+     else docker_apt_suite_fallback }}
+docker_packages:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin
+# Для воспроизводимой установки версии можно зафиксировать, например:
+#   docker_packages:
+#     - "docker-ce=5:27.5.1-1~ubuntu.24.04~noble"
+#     - "docker-ce-cli=5:27.5.1-1~ubuntu.24.04~noble"
+#     - "containerd.io=1.7.27-1"
+#     - "docker-buildx-plugin=0.20.0-1~ubuntu.24.04~noble"
+#     - "docker-compose-plugin=2.32.4-1~ubuntu.24.04~noble"
+# и поставить docker_packages_state: present (не latest).
+docker_packages_state: present
+
+# --- SSH (роль ssh) ---
+# Парольный вход выключен: доступ только по ключу deploy-пользователя.
+# Включать true только на стенде, где ключ ещё не разложен.
+ssh_password_authentication: false
+
+# --- GitLab (control plane) ---
+gitlab_host: "192.168.56.20"
+gitlab_external_url: "http://192.168.56.20:8929"
+gitlab_ssh_port: 2222
+gitlab_registry_port: 5050
+
+# --- отдельный registry ---
+registry_hostname: "192.168.56.22"
+registry_port: 5050
+registry_user: "ci"
+# registry_password -> vault_registry_password (group_vars/secrets.yml, Vault)
+
+# --- Runner ---
+runner_gitlab_url: "http://192.168.56.20:8929"
+runner_tag: "lab5-python"
+# 1 слот означал, что один долгий job (container-check) блокирует очередь
+# целиком. 2 — общий дефолт; окруженческие значения — в
+# inventory/<env>/group_vars/runner.yml (для preproduction измеренный оптимум 1).
+runner_concurrent: 2
+# DNS для контейнеров job'ов. Только 10.0.2.3 — DNS-прокси NAT VirtualBox
+# (форвардит через хост). Второй публичный резолвер (8.8.8.8) ломает musl-
+# резолвер Alpine: при двух nameserver'ах `apk add` стабильно падал с
+# "DNS: transient error", хотя с одним сервером всё работает.
+runner_dns: ["10.0.2.3"]
+# runner_token -> vault_runner_token (group_vars/secrets.yml, Vault)
+
+# --- Preprod (цель CD) ---
+studenttrack_image_repository: "192.168.56.22:5050/diary"
+studenttrack_nginx_image: "192.168.56.22:5050/diary-nginx"
+# Безопасные значения по умолчанию: чистая машина ничего не разворачивает.
+# Окруженческие значения — в inventory/<env>/group_vars/app.yml.
+studenttrack_environment: preproduction
+studenttrack_app_version: dev
+studenttrack_image_tag: dev
+studenttrack_deploy: false
+studenttrack_run_smoke: false
+# Firewall по умолчанию выключен: включается осознанно в окруженческих
+# переменных, после проверки, что SSH-доступ идёт по разрешённому порту.
+studenttrack_manage_firewall: false

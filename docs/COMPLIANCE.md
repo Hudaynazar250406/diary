@@ -20,7 +20,7 @@
 | 5 | Continuous Integration | ⚠️ | реализовано в ветках, в `main` не влито |
 | 6 | Continuous Delivery | ✅ | полный цикл проверен в локальном GitLab: publish → deploy → verify → rollback |
 | 7 | Управление конфигурацией | ⚠️ | Ansible есть в ветке `feature/lab7-configuration`, отдельной стадии в CI нет |
-| 8 | Наблюдаемость | ⚠️ | в ветке `feature/lab8-observability`, в `main` не влито |
+| 8 | Наблюдаемость | ✅ | влито в `main`, релиз на preprod, /metrics 404 → 200 |
 
 ## ЛР1 — Сквозной проект и Git-процесс
 
@@ -101,26 +101,43 @@
 
 ## ЛР7 — Управление конфигурацией
 
+Ветка `feature/lab7-multi-vm`: четыре VM (GitLab, registry, runner, preprod),
+Ansible для ОС, Docker и деплоя, VM создаются скриптом `scripts/vbox/create_vm.ps1`
+(Terraform не используется — рабочего VirtualBox-провайдера нет).
+
 | Пункт | Где | Статус |
 |---|---|---|
-| 1–4. Ansible, узлы, группы, подготовка машины, пользователи, SSH, пакеты, Docker, каталоги, права, firewall | `ansible/` (ветка `feature/lab7-configuration`) | ✅ |
-| 5–6. Шаблоны, ≥2 окружения | `templates/*.j2`, inventory `dev`/`preproduction` | ✅ |
-| 7–8. Идемпотентность, восстановление параметра | роли и handlers; проверяется прогоном | ⚠️ |
-| 9. Секреты не в репозитории | `.env.deploy.example` без значений | ✅ |
-| 10. Проверка доступности после настройки | роль `smoke_check` | ✅ |
-| 11. Инфраструктурная автоматизация в pipeline | `scripts/ansible_check.py` в job, отдельной стадии нет | ⚠️ |
-| 12–13. Требования к IaC и защита ролей | `ansible/README.md`, `CODEOWNERS` | ✅ |
+| 1. Средство управления конфигурацией | `ansible/` (11 ролей) | ✅ |
+| 2. Узлы и 4 уровня параметров | `group_vars/all.yml`, `inventory/<env>/group_vars`, `hosts.yml`, Vault | ✅ |
+| 3. Подготовка чистой машины | `site.yml`; проверено на чистой Ubuntu 24.04 (`changed=9` → рабочий стенд) | ✅ |
+| 4. Пользователи, SSH, пакеты, Docker, каталоги, права, firewall, сервисы | роли `users`, `ssh`, `docker`, `studenttrack`, `firewall` | ✅ |
+| 4a. Docker установлен **и запущен** Ansible | роль `docker`: `docker-ce` из repo.docker.com, `service: enabled+started`, проверка `docker info` | ✅ |
+| 5. Шаблоны конфигураций | 5 Jinja2-шаблонов в `roles/*/templates` | ✅ |
+| 6. ≥2 окружения | `inventory/dev`, `inventory/preproduction` | ✅ |
+| 7. Повторный запуск без изменений | второй и третий прогон: `changed=0` | ✅ |
+| 8. Восстановление после ручного изменения | 3 параметра изменены вручную → `changed=4` → восстановлены | ✅ |
+| 9. Секреты не в репозитории | Ansible Vault (AES256), `.env.deploy.example` без значений, gitleaks | ✅ |
+| 10. Проверка доступности после настройки | роль `smoke_check` (`/health`), `scripts/release_smoke.sh` | ✅ |
+| 11. Инфраструктура в pipeline/CD | job'ы `infra-check`, `ansible-deploy` | ✅ |
+| 12. Требования к IaC | `ansible/README.md`, `scripts/ansible_check.py`, `scripts/check_critical_files.sh` | ✅ |
+| 13. Защита критических ролей и секретов | `CODEOWNERS` + блокирующий `critical-files-approval`, protected `main` | ✅ |
 
 ## ЛР8 — Наблюдаемость
 
+Сверено 13.12.2026. Ветка `feature/lab8-observability` влита в `main`
+(merge `b6d5b9c5`), релиз выкачен на preprod.
+
 | Пункт | Где | Статус |
 |---|---|---|
-| 1–3. Структурные журналы, поля, отсутствие секретов | `app/observability.py` (ветка `feature/lab8-observability`) | ✅ |
-| 4. Метрики запросов, ошибок, времени, состояния, предметная | `/metrics` | ✅ |
-| 5–6. Сбор метрик, панель, инфраструктурные метрики | Prometheus, Grafana, node-exporter | ✅ |
-| 7–8. Панель и правило обнаружения | `observability/grafana`, `alerts.yml` | ✅ |
-| 9–10. Инструкция диагностики, конфигурация в репозитории | `observability/README.md` | ✅ |
-| 11–16. Итоговое изменение, сценарий отказа, выводы | `reports/LR8.md` | ⚠️ требует демонстрации |
+| 1–3. Структурные журналы, поля, отсутствие секретов | `app/observability.py`, `tests/test_observability.py` | ✅ маскировка проверена на стенде: пароль в журнале — 0 вхождений |
+| 4. Метрики запросов, ошибок, времени, состояния, предметная | `/metrics`, 7 метрик | ✅ `students_total=16`, `grades_total=57` |
+| 5–6. Сбор метрик, панель, инфраструктурные метрики | Prometheus 2.54.1, Grafana 11.2.0, node-exporter 1.8.2 | ✅ 3 цели `up` |
+| 7–8. Панель и правило обнаружения | `observability/grafana` (14 панелей), `alerts.yml` (6 правил) | ✅ 0 горящих в норме, `firing` при остановке БД |
+| 9–10. Инструкция диагностики, конфигурация в репозитории | `docs/RUNBOOK_LR8.md`, `observability/README.md` | ✅ `observability_check.py` — 8 проверок в CI |
+| 11–16. Итоговое изменение, сценарий отказа, выводы | `reports/LR8.md` | ✅ релиз: `/metrics` на preprod 404 → 200 |
+
+Документы для защиты: `docs/ЛР8-запуск-и-демонстрация.md`,
+`docs/ЛР8-вопросы-ответы.md`.
 
 ## Сквозные требования методички
 

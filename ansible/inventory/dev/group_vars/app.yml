@@ -1,0 +1,6 @@
+---
+# Окруженческие параметры dev-стенда (inventory/dev).
+# Узловые значения (ansible_host, ansible_connection) — в inventory/dev/hosts.yml.
+studenttrack_environment: dev
+studenttrack_app_version: dev
+studenttrack_image_tag: dev

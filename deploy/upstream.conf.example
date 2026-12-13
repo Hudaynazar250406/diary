@@ -1,0 +1,3 @@
+# Шаблон переключателя blue-green. deploy.sh генерирует upstream.conf
+# при первом запуске (файл в .gitignore — это состояние, а не код).
+set $upstream "web-blue";

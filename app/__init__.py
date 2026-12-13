@@ -17,6 +17,7 @@ from app.routes.me import me_bp
 from app.routes.admin import admin_bp
 from app.commands import register_commands
 from app.routes.schedules import schedules_bp
+from app.observability import init_observability, register_secret_safe_logging
 
 
 def create_app(config_class=Config):
@@ -29,6 +30,7 @@ def create_app(config_class=Config):
 
     db.init_app(app)
     migrate.init_app(app, db)
+    register_secret_safe_logging(app)
     register_error_handlers(app)
 
     app.register_blueprint(health_bp)
@@ -47,6 +49,7 @@ def create_app(config_class=Config):
 
     app.register_blueprint(admin_bp)
 
+    init_observability(app)
     register_commands(app)
 
     return app

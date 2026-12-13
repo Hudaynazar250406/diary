@@ -1,0 +1,17 @@
+# Автоподключение дашбордов из каталога репозитория.
+#
+# allowUiUpdates: false — правки в интерфейсе Grafana не сохраняются,
+# чтобы «исправленный на сервере» дашборд не расходился с версией в git.
+apiVersion: 1
+
+providers:
+  - name: studenttrack
+    orgId: 1
+    folder: StudentTrack
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false
