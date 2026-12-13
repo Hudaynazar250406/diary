@@ -60,3 +60,6 @@ deploy/upstream.conf
 
 # CI/CD-переменные проекта (загружаются скриптом scripts/ci_set_vars.sh)
 .ci-vars.env
+
+# Офисные документы методички — не в git
+*.docx
