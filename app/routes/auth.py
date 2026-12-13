@@ -1,11 +1,15 @@
+import logging
+
 from flask import Blueprint, flash, g, redirect, render_template, request, session, url_for
 from sqlalchemy import func, or_
 
 from app.extensions import db
 from app.models.user import User
+from app.observability import event_logger, log_event
 
 
 auth_bp = Blueprint("auth", __name__)
+auth_log = event_logger("studenttrack.auth")
 
 
 @auth_bp.before_app_request
@@ -56,12 +60,32 @@ def register():
             db.session.add(user)
             db.session.commit()
 
+            # Событие домена. В details попадает только то, что не является
+            # секретом: ни пароль, ни password_confirm, ни хеш сюда не идут.
+            # Даже если разработчик передаст сюда request.form целиком,
+            # JsonFormatter замаскирует поля по имени (см. redact_mapping).
+            log_event(
+                auth_log,
+                "auth.register.success",
+                user_id=user.id,
+                username=user.username,
+                role=user.role,
+            )
+
             flash(
                 "Регистрация завершена. Теперь войдите в аккаунт.",
                 "success",
             )
 
             return redirect(url_for("auth.login"))
+
+        log_event(
+            auth_log,
+            "auth.register.rejected",
+            level=logging.WARNING,
+            reason="validation_failed",
+            form=dict(request.form),
+        )
 
     return render_template("register.html")
 
@@ -83,10 +107,22 @@ def login():
         ).first()
 
         if user is None or not user.check_password(password):
+            # Внимание: сюда намеренно передаётся request.form — это
+            # демонстрация того, что маскирование работает на уровне
+            # форматтера, а не по доброй воле вызывающего кода.
+            log_event(
+                auth_log,
+                "auth.login.failure",
+                level=logging.WARNING,
+                reason="invalid_credentials",
+                form=dict(request.form),
+            )
             flash("Неверный логин/email или пароль.", "error")
         else:
             session.clear()
             session["user_id"] = user.id
+
+            log_event(auth_log, "auth.login.success", user_id=user.id, role=user.role)
 
             return redirect(url_for("web.dashboard"))
 

@@ -1,0 +1,34 @@
+---
+services:
+  gitlab:
+    # Версия и digest зафиксированы (immutable).
+    image: gitlab/gitlab-ce@sha256:4a1765618d5b3aea9f9ae5efdb4f15a1880f0cab16801116f99c611080945c56
+    container_name: gitlab
+    restart: unless-stopped
+    hostname: gitlab-vm
+    ports:
+      - "8929:8929"
+      - "{{ gitlab_ssh_port }}:22"
+      - "{{ gitlab_registry_port }}:5050"
+    environment:
+      GITLAB_OMNIBUS_CONFIG: |
+        external_url '{{ gitlab_external_url }}'
+        gitlab_rails['gitlab_shell_ssh_port'] = {{ gitlab_ssh_port }}
+        registry_external_url 'http://{{ gitlab_host }}:{{ gitlab_registry_port }}'
+        registry['enable'] = true
+        # Ресурсный профиль GitLab под стенд ЛР7.
+        # По умолчанию omnibus запускает puma в несколько процессов с большим
+        # RSS, sidekiq с 25 потоками и полный мониторинг (prometheus,
+        # alertmanager, экспортеры). На VM с 2 vCPU это съедало ~4 ГБ и
+        # приводило к 502/timeout на API во время CI-прогонов. Ограничиваем
+        # puma/sidekiq и отключаем мониторинг — API остаётся отзывчивым.
+        puma['worker_processes'] = 2
+        puma['min_threads'] = 2
+        puma['max_threads'] = 4
+        sidekiq['concurrency'] = 4
+        prometheus_monitoring['enable'] = false
+    volumes:
+      - /srv/gitlab/config:/etc/gitlab
+      - /srv/gitlab/logs:/var/log/gitlab
+      - /srv/gitlab/data:/var/opt/gitlab
+    shm_size: "256m"

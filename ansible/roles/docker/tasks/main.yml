@@ -1,0 +1,231 @@
+---
+# Docker Engine из ОФИЦИАЛЬНОГО репозитория Docker.
+#
+# Почему так, а не docker.io из Ubuntu:
+#   * docker.io / docker-compose-v2 — пакеты репозитория Ubuntu: рабочие, но
+#     не официальная установка; версия Engine отстаёт, а канонический
+#     Compose V2 — плагин docker-compose-plugin из repo.docker.com.
+#   * смешивать два источника нельзя (пакеты конфликтуют) — сначала удаляем
+#     старые, затем ставим официальные.
+#   * это ровно то, что делает официальная инструкция
+#     https://docs.docker.com/engine/install/ubuntu/
+#
+# Сеть на учебном стенде нестабильна, поэтому apt-обновление и скачивание
+# ключа идут с повторами (retries/until), а не с ручным «прогревом» кэша:
+# роль должна устанавливать Docker с первой попытки, без внешних шагов.
+
+- name: Remove Ubuntu-packaged Docker (conflicts with Docker CE)
+  ansible.builtin.apt:
+    name:
+      - docker.io
+      - docker-compose
+      - docker-compose-v2
+      - docker-doc
+      - docker-buildx
+      - podman-docker
+      - containerd
+      - runc
+    state: absent
+
+- name: Install prerequisites for the Docker APT repository
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  register: apt_prereq
+  until: apt_prereq is success
+  retries: 5
+  delay: 10
+
+- name: Create APT keyrings directory
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Download Docker repository signing key
+  ansible.builtin.get_url:
+    url: "{{ docker_apt_repository_url }}/gpg"
+    dest: "{{ docker_apt_keyring }}"
+    owner: root
+    group: root
+    mode: "0644"
+    timeout: 30
+  register: docker_key
+  until: docker_key is success
+  retries: 5
+  delay: 10
+
+# Формат deb822 (.sources) — как в актуальной инструкции Docker.
+# Suite берётся из фактов (noble/jammy/…). Если для нового релиза Ubuntu
+# официального suite ещё нет, ниже сработает fallback на
+# docker_apt_suite_fallback (noble).
+- name: Configure official Docker APT repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/docker.sources
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      Types: deb
+      URIs: {{ docker_apt_repository_url }}
+      Suites: {{ docker_apt_suite }}
+      Components: stable
+      Architectures: {{ ansible_facts['architecture'] | replace('x86_64', 'amd64') | replace('aarch64', 'arm64') }}
+      Signed-By: {{ docker_apt_keyring }}
+
+# Принудительное обновление кэша ПОСЛЕ записи docker.sources.
+#
+# Здесь принципиально нет cache_valid_time. С ним apt считает кэш свежим
+# (его обновила задача Install prerequisites за секунду до этого) и
+# `apt-get update` не выполняется — новый docker.sources не читается,
+# и установка падает с "No package matching 'docker-ce' is available",
+# хотя `apt-get update` руками этот же пакет находит. Симптом коварный:
+# задача показывает "ok", а не "changed", и выглядит как «кэш в порядке».
+- name: Update apt cache for the Docker repository
+  ansible.builtin.apt:
+    update_cache: true
+    update_cache_retries: 5
+    update_cache_retry_max_delay: 10
+  register: apt_update
+  until: apt_update is success
+  retries: 5
+  delay: 10
+
+# Установка с block/rescue: если для текущего релиза Ubuntu официального suite
+# нет (apt вернёт 404 на InRelease), переключаемся на fallback-suite.
+#
+# ВАЖНО: здесь НЕТ cache_valid_time. Он был и ломал установку: apt считает
+# кэш свежим (обновлён минуту назад для СТАРОГО списка источников) и не
+# перечитывает списки после записи docker.sources. В результате
+# "No package matching 'docker-ce' is available", хотя `apt-get update`
+# руками этот же пакет находит. Поэтому кэш обновляется принудительно.
+- name: Install Docker Engine, Buildx and Compose plugin
+  block:
+    - name: Install Docker packages (native suite)
+      ansible.builtin.apt:
+        name: "{{ docker_packages }}"
+        state: "{{ docker_packages_state }}"
+        update_cache: true
+        update_cache_retries: 5
+        update_cache_retry_max_delay: 10
+
+  rescue:
+    - name: Switch Docker repository to a supported Ubuntu suite
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/docker.sources
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          Types: deb
+          URIs: {{ docker_apt_repository_url }}
+          Suites: {{ docker_apt_suite_fallback }}
+          Components: stable
+          Architectures: {{ ansible_facts['architecture'] | replace('x86_64', 'amd64') | replace('aarch64', 'arm64') }}
+          Signed-By: {{ docker_apt_keyring }}
+
+    - name: Update apt cache for the fallback suite
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      register: apt_update_fb
+      until: apt_update_fb is success
+      retries: 5
+      delay: 10
+
+    - name: Install Docker packages (fallback suite)
+      ansible.builtin.apt:
+        name: "{{ docker_packages }}"
+        state: "{{ docker_packages_state }}"
+        update_cache: true
+        update_cache_retries: 5
+        update_cache_retry_max_delay: 10
+
+# --- настройка демона -------------------------------------------------------
+- name: Configure Docker daemon (insecure registry for self-signed TLS)
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    mode: "0644"
+    content: |
+      {
+        "insecure-registries": ["{{ registry_hostname }}:{{ registry_port }}"]
+      }
+  notify: Restart docker
+
+- name: Add application user to Docker group
+  ansible.builtin.user:
+    name: "{{ studenttrack_user }}"
+    groups: docker
+    append: true
+    state: present
+
+- name: Add deploy user to Docker group
+  ansible.builtin.user:
+    name: "{{ deploy_user }}"
+    groups: docker
+    append: true
+    state: present
+
+# Явный запуск Docker: установить — не значит запустить. Ansible включает
+# автозапуск (enabled) и стартует службу (started). Без этого шага после
+# установки docker --version работал бы, а `docker ps` — нет.
+- name: Start Docker service and enable it at boot
+  ansible.builtin.service:
+    name: docker
+    enabled: true
+    state: started
+
+# Факт запуска — чтобы на защите было видно «active», а не «настроено».
+- name: Read Docker service state
+  ansible.builtin.command:
+    cmd: systemctl is-active docker
+  register: docker_service_state
+  changed_when: false
+
+- name: Show Docker service state
+  ansible.builtin.debug:
+    msg: "docker service is-active: {{ docker_service_state.stdout }}"
+
+# Служба active ≠ демон отвечает. `docker info` реально ходит в сокет
+# /var/run/docker.sock, поэтому это единственная честная проверка, что Docker
+# работает: при сломанном daemon.json или непринятом insecure-registry
+# systemctl всё равно показывает active, а любой `docker` возвращает
+# "Cannot connect to the Docker daemon".
+- name: Check that the Docker daemon answers on its socket
+  ansible.builtin.command:
+    # --format не нужен: важен сам факт ответа демона, а не вывод.
+    cmd: docker info
+  register: docker_info
+  changed_when: false
+  retries: 5
+  delay: 5
+  until: docker_info is success
+
+- name: Show Docker daemon server version
+  ansible.builtin.debug:
+    msg: "docker daemon отвечает: {{ docker_info.stdout_lines | select('match', '^ Server Version') | first | default('Server Version: n/a') }}"
+
+# Факт установки — чтобы прогон не был «зелёным» вхолостую.
+- name: Read installed Docker version
+  ansible.builtin.command:
+    cmd: docker --version
+  register: docker_version
+  changed_when: false
+
+- name: Read installed Docker Compose version
+  ansible.builtin.command:
+    cmd: docker compose version
+  register: docker_compose_version
+  changed_when: false
+
+- name: Show Docker and Compose versions
+  ansible.builtin.debug:
+    msg:
+      - "{{ docker_version.stdout }}"
+      - "{{ docker_compose_version.stdout }}"

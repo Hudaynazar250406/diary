@@ -48,3 +48,15 @@ deploy/.env.deploy
 deploy/target/.ssh/
 .env.target
 
+# Ansible Vault password (не коммитить)
+.vault_pass
+ansible/.vault_pass
+
+
+# Blue-green состояние (генерируется deploy/rollback)
+deploy/upstream.conf
+.color-*-tag
+.active-color
+
+# CI/CD-переменные проекта (загружаются скриптом scripts/ci_set_vars.sh)
+.ci-vars.env

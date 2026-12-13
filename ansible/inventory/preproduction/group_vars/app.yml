@@ -1,0 +1,10 @@
+---
+# Окруженческие параметры preproduction (inventory/preproduction).
+# Узловые значения (ansible_host, ansible_user) — в inventory/preproduction/hosts.yml.
+#
+# Тег релиза по умолчанию — последний принятый выпуск. CI переопределяет его
+# через --extra-vars (studenttrack_image_tag / studenttrack_app_version),
+# поэтому здесь допустимо держать значение, а не вычислять его на лету.
+studenttrack_environment: preproduction
+studenttrack_app_version: release-18
+studenttrack_image_tag: release-18

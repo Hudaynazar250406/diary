@@ -1,6 +1,7 @@
 .PHONY: setup run test quality format-check sast deps-check audit health verify coverage mutation
-.PHONY: migrate backup restore up down dev-db container-check release-checks
+.PHONY: migrate backup restore up down dev-db container-check release-checks validate-ci ci-vars
 .PHONY: migrate-check backup-check
+.PHONY: observability-check observability-up observability-down
 
 PYTHON ?= python
 # Тесты идут против одной общей тестовой БД PostgreSQL, поэтому параллельные
@@ -64,8 +65,24 @@ mutation:
 	@echo "Mutation testing completed."
 
 # Полный локальный контур: ровно те же команды вызываются в CI.
-verify: deps-check quality format-check sast audit test coverage migrate-check health
+verify: deps-check quality format-check sast audit test coverage migrate-check observability-check health
 	@echo "Full verification completed successfully."
+
+# Проверка конфигурации наблюдаемости (ЛР8): метрики, алерты, дашборд, секреты.
+observability-check:
+	@echo "Checking observability configuration..."
+	$(PYTHON) scripts/observability_check.py
+	@echo "Observability check completed successfully."
+
+# Поднять стек наблюдаемости (Prometheus + Grafana + node-exporter).
+observability-up:
+	@test -f .env.observability || { echo "Нет .env.observability: cp .env.observability.example .env.observability"; exit 1; }
+	docker compose --env-file .env.observability -f docker-compose.observability.yml up -d
+	@echo "Prometheus: http://localhost:$${PROMETHEUS_PORT:-9090}"
+	@echo "Grafana:    http://localhost:$${GRAFANA_PORT:-3000}"
+
+observability-down:
+	docker compose --env-file .env.observability -f docker-compose.observability.yml down
 
 migrate:
 	@echo "Applying migrations in container..."
@@ -110,3 +127,15 @@ container-check:
 release-checks:
 	@echo "Running release rejection scenarios..."
 	bash scripts/release_checks.sh
+
+# Валидация .gitlab-ci.yml через GitLab API (нужен GITLAB_TOKEN).
+validate-ci:
+	@echo "Validating .gitlab-ci.yml via GitLab API..."
+	bash scripts/ci_validate.sh
+	@echo "CI config is valid."
+
+# Загрузка CI/CD-переменных из .ci-vars.env в GitLab (нужен GITLAB_TOKEN).
+ci-vars:
+	@echo "Uploading CI/CD variables from .ci-vars.env..."
+	bash scripts/ci_set_vars.sh
+	@echo "CI variables uploaded."

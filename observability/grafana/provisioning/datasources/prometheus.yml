@@ -1,0 +1,18 @@
+# Провижининг источников данных Grafana.
+#
+# Хранится в репозитории: дашборд не «настраивается руками в интерфейсе»,
+# а появляется при первом запуске из кода. Это и есть требование 10 —
+# конфигурация наблюдаемости лежит в репозитории и проходит через ревью.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 15s
+      httpMethod: POST

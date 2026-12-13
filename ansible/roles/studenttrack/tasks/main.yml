@@ -1,0 +1,116 @@
+---
+- name: Create deployment directory
+  ansible.builtin.file:
+    path: "{{ studenttrack_root }}"
+    state: directory
+    owner: "{{ studenttrack_user }}"
+    # Каталог пишется одинаково из двух ролей: контейнеры/стек — сервисным
+    # пользователем, а CD (deploy.sh из GitLab) — deploy_user. Иначе deploy
+    # падал на записи .release-state.tmp (Permission denied), а ansible-deploy
+    # забирал доступ у deploy_user (было 0750 studenttrack:studenttrack).
+    group: "{{ deploy_user }}"
+    mode: "2775"
+
+- name: Install environment template without secrets
+  ansible.builtin.template:
+    src: env.deploy.example.j2
+    dest: "{{ studenttrack_root }}/.env.deploy.example"
+    owner: "{{ studenttrack_user }}"
+    group: "{{ studenttrack_user }}"
+    mode: "0640"
+
+- name: Generate deployment environment with secrets (Vault)
+  ansible.builtin.template:
+    src: env.deploy.j2
+    dest: "{{ studenttrack_root }}/.env.deploy"
+    owner: "{{ studenttrack_user }}"
+    group: "{{ studenttrack_user }}"
+    mode: "0600"
+  when: studenttrack_deploy | bool
+
+# --- ЛР6-раскладка для CD (deploy_preproduction job) ---------------------
+# deploy_preproduction ожидает на узле scripts/deploy.sh, deploy/compose
+# и /etc/studenttrack/preprod.env. Это тоже часть IaC — никаких ручных копий.
+
+- name: Install deploy scripts (ЛР6 release-tool)
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../scripts/"
+    dest: "{{ studenttrack_root }}/scripts/"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0755"
+
+# Остаток прежней однослотовой раскладки: файл лежал в корне и конфликтовал
+# с blue-green compose (тот же project name, другой набор сервисов).
+- name: Remove legacy single-slot compose from the deployment root
+  ansible.builtin.file:
+    path: "{{ studenttrack_root }}/docker-compose.deploy.yml"
+    state: absent
+  when: studenttrack_compose_file != 'docker-compose.deploy.yml'
+
+- name: Install deploy compose (ЛР6 release-tool)
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../deploy/"
+    dest: "{{ studenttrack_root }}/deploy/"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0644"
+  # Изменение раскладки должно доехать до запущенных сервисов.
+  notify: Restart StudentTrack
+
+# upstream.conf — рантайм-состояние blue-green (в .gitignore). deploy.sh создаёт
+# его при первом релизе; при провижининге чистой машины файла ещё нет, а compose
+# монтирует его в nginx. Без файла Docker создал бы каталог с тем же именем и
+# nginx не стартовал бы. force: false — не перетираем состояние активного слота.
+- name: Ensure blue-green upstream switch exists
+  ansible.builtin.copy:
+    dest: "{{ studenttrack_root }}/deploy/upstream.conf"
+    content: "set $upstream \"web-blue\";\n"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0644"
+    force: false
+
+- name: Create deploy config directory (/etc/studenttrack)
+  ansible.builtin.file:
+    path: /etc/studenttrack
+    state: directory
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0750"
+
+- name: Create deploy env file (ЛР6 CD target)
+  ansible.builtin.template:
+    src: preprod.env.j2
+    dest: /etc/studenttrack/preprod.env
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0600"
+
+- name: Login to container registry as deploy user
+  ansible.builtin.command:
+    cmd: >
+      docker login {{ registry_hostname }}:{{ registry_port }}
+      --username {{ registry_user }} --password-stdin
+    stdin: "{{ registry_password }}"
+  become_user: "{{ deploy_user }}"
+  changed_when: false
+  when: registry_password is defined
+
+- name: Validate deployment configuration
+  ansible.builtin.command:
+    cmd: docker compose --env-file .env.deploy.example -f {{ studenttrack_compose_file }} config
+    chdir: "{{ studenttrack_root }}"
+  changed_when: false
+
+- name: Start StudentTrack services when deployment is configured
+  ansible.builtin.command:
+    # --wait ждёт healthy-состояния контейнеров. Без него smoke_check стартует
+    # через доли секунды после `up -d`, когда приложение ещё не поднялось,
+    # и первый прогон на чистой машине ложно падает с 502.
+    cmd: docker compose --env-file .env.deploy -f {{ studenttrack_compose_file }} up -d --no-build --wait --wait-timeout 180
+    chdir: "{{ studenttrack_root }}"
+  become_user: "{{ studenttrack_user }}"
+  register: studenttrack_compose_up
+  changed_when: "'Started' in studenttrack_compose_up.stdout or 'Created' in studenttrack_compose_up.stdout"
+  when: studenttrack_deploy | bool

@@ -1,0 +1,75 @@
+---
+# Провижининг «правильной» multi-VM архитектуры ЛР7.
+#
+# Каждая группа хостов получает свои роли:
+#   gitlab   — GitLab CE + встроенный Container Registry
+#   registry — отдельный registry:2 (TLS + htpasswd)
+#   runner   — GitLab Runner (docker executor)
+#   app      — preprod: Docker + StudentTrack + smoke
+#
+# Запуск:
+#   ansible-playbook -i inventory/preproduction site.yml \
+#     --vault-password-file ~/.studenttrack_vault_pass
+- name: GitLab VM (control plane)
+  hosts: gitlab
+  become: true
+  vars_files:
+    - group_vars/secrets.yml
+  roles:
+    - role: common
+    - role: users
+    - role: ssh
+    - role: docker
+    - role: gitlab
+
+- name: Registry VM (образы + TLS + auth)
+  hosts: registry
+  become: true
+  vars_files:
+    - group_vars/secrets.yml
+  roles:
+    - role: common
+    - role: users
+    - role: ssh
+    - role: docker
+    - role: registry
+
+- name: Runner VM (execution plane)
+  hosts: runner
+  become: true
+  vars_files:
+    - group_vars/secrets.yml
+  roles:
+    - role: common
+    - role: users
+    - role: ssh
+    - role: docker
+    - role: runner
+
+- name: Preprod VM (цель CD)
+  hosts: app
+  become: true
+  vars_files:
+    - group_vars/secrets.yml
+  roles:
+    - role: common
+    - role: users
+    - role: ssh
+    - role: docker
+    - role: firewall
+    - role: studenttrack
+    - role: smoke_check
+
+# Демонстрационная VM (192.168.56.99): показываем, что Ansible приводит
+# «голую» машину к нужному состоянию (пакеты, пользователи, Docker).
+# Стек не запускается: studenttrack_deploy=false в инвентаре.
+- name: Probe VM (демонстрация провижининга)
+  hosts: probe
+  become: true
+  vars_files:
+    - group_vars/secrets.yml
+  roles:
+    - role: common
+    - role: users
+    - role: docker
+    - role: studenttrack

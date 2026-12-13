@@ -9,3 +9,11 @@ FROM nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e591939
 RUN apk upgrade --no-cache
 
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+
+# Значение upstream по умолчанию. default.conf подключает этот файл через
+# include, поэтому без него nginx не стартует (emerg: No such file or directory).
+# В blue-green деплое файл перекрывается монтированием deploy/upstream.conf.
+COPY upstream.conf /etc/nginx/upstream.conf
+
+# Проверка на этапе сборки: незапускаемый образ не должен доехать до registry.
+RUN nginx -t
