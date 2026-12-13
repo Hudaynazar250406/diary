@@ -820,3 +820,6 @@ flake8 .
 - Continuous Delivery: endpoint `/version` (тег + коммит + digest), публикация immutable-образов в registry, автоматический deploy по тегу `release-*` и ручной deploy из `main`, проверка работающего релиза и ручной откат (`scripts/deploy.sh`, `scripts/rollback.sh`, `scripts/release_smoke.sh`);
 - автоматические тесты (146), мутационное тестирование (pytest-gremlins) и статический анализ кода;
 - сценарий нагрузочного тестирования на Locust (`locustfile.py`).
+ 
+ 5<>=AB@0F8O  C D    6 :   2 0 2 6 - 1 2 - 0 3 T 1 5 : 5 6 : 4 6 Z  
+ 
